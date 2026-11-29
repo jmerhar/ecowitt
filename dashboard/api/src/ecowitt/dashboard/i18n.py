@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gettext
 import io
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,11 +69,16 @@ def load(directory: Path = LOCALE_DIR) -> dict[str, Language]:
 LANGUAGES = load()
 
 
+#: The header line in which Babel names its own version.
+GENERATED_BY = re.compile(rb'^"Generated-By: [^"]*"\n', re.MULTILINE)
+
+
 def updated(template: Catalog, po: Path) -> bytes:
     """A catalogue brought up to date with `template`, as its file would read: new messages
     added untranslated, removed ones dropped, and translations kept. No translation is guessed
     from a similar message, and the file's dates are kept, so an unchanged catalogue reads the
-    same."""
+    same. Babel's Generated-By header is left out, since it names the Babel version that wrote
+    the file and would change the catalogue with every Babel release."""
     locale = Locale.parse(po.parents[1].name)
     if po.is_file():
         with po.open("rb") as source:
@@ -95,7 +101,7 @@ def updated(template: Catalog, po: Path) -> bytes:
     catalog.obsolete.clear()
     written = io.BytesIO()
     write_po(written, catalog, width=96)
-    return written.getvalue()
+    return GENERATED_BY.sub(b"", written.getvalue())
 
 
 def negotiate(

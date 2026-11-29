@@ -32,6 +32,11 @@ def test_every_catalogue_is_current(po: Path) -> None:
 
 
 @pytest.mark.parametrize("po", CATALOGUES, ids=lambda po: po.parents[1].name)
+def test_no_catalogue_names_the_babel_that_wrote_it(po: Path) -> None:
+    assert b"Generated-By" not in i18n.updated(messages.template(), po)
+
+
+@pytest.mark.parametrize("po", CATALOGUES, ids=lambda po: po.parents[1].name)
 def test_every_message_is_translated_with_its_placeholders(po: Path) -> None:
     with po.open("rb") as source:
         catalog = read_po(source)
