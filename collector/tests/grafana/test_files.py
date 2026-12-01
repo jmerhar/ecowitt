@@ -379,3 +379,14 @@ def test_a_uid_recorded_as_both_a_rule_and_pending_is_listed_once(tmp_path: Path
     result = files.sync(tmp_path, {k: v for k, v in written.items() if k != gone}, state, set())
     assert result.deletions == ("ecowitt-delete-" + uid + ".yaml",)
     assert files.State.load(state, tmp_path).deleting == [uid]
+
+
+def test_a_rule_re_added_while_its_deletion_is_pending_is_reported_as_held(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+    gone = next(iter(written))
+    files.sync(tmp_path, {k: v for k, v in written.items() if k != gone}, state, set())
+    result = files.sync(tmp_path, written, state, set())
+    assert result.held == (gone,)
+    assert gone not in result.rules

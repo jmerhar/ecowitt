@@ -21,6 +21,8 @@ rules to be imported again. Either is listed under *Upgrading*.
 - The provisioning files need the data source's uid. No default is assumed, and no file is written
   until it is set.
 - A push is refused while the station writes the rules or the dashboard to files.
+- A removed rule waits, and the status page says why, while no Grafana connection is saved. A rule added
+  again under a uid whose deletion is pending is listed as held back, not skipped silently.
 
 ## 3.7.2 — 2026-12-01
 

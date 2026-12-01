@@ -448,7 +448,7 @@ station keeps until Grafana's rule API answers 404 for that uid; the station ask
 the connection on the same page, so a deletion waits while no connection is saved, and the token
 must stay until none is pending.
 
-Changing the alert directory leaves the rule files in the old one; remove them there. The data source is its uid as Grafana shows it in its settings, not its name, and no rule file is written until it is set. The token file is the path, inside Grafana's own container, of a file holding only the recording token: no trailing newline, since the endpoint compares it exactly. Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the push
+A removed rule is deleted only after Grafana's rule API confirms it is gone, and that check needs the Grafana connection on the same page: while no connection is saved, the removal waits, and the status says so. A rule added again under a uid whose deletion is still pending is held back until that deletion is confirmed, and listed on the same page. Changing the alert directory leaves the rule files in the old one; remove them there. The data source is its uid as Grafana shows it in its settings, not its name, and no rule file is written until it is set. The token file is the path, inside Grafana's own container, of a file holding only the recording token: no trailing newline, since the endpoint compares it exactly. Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the push
 for them and says why, and the server refuses it. Downloads of every file are on the same page.
 
 ### Recording notifications

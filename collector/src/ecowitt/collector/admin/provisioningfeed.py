@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -65,7 +66,15 @@ class ProvisioningFeed:
                 gone = await publish.confirm_gone(
                     self._client, connection.url, connection.token, pending
                 )
-            self.latest = publish.publish(entry, document.units, self._state_dir, gone)
+            outcome = publish.publish(entry, document.units, self._state_dir, gone)
+            waiting = None
+            if pending and connection is None:
+                waiting = (
+                    "no Grafana connection saved, so a removed rule waits for its confirmation"
+                )
+            elif pending:
+                waiting = "Grafana has not yet reported the rule gone"
+            self.latest = replace(outcome, waiting=waiting)
         except Exception as exc:  # noqa: BLE001 - a failed run is reported, and the next one tries
             logger.exception("provisioning files: the run failed")
             self.latest = publish.Outcome(error=f"{type(exc).__name__}: {exc}")

@@ -55,10 +55,12 @@ NO_RESOLVE_MESSAGE = frozenset({"ecowitt-house-quiet-app"})
 
 @dataclass(frozen=True)
 class Written:
-    """What a sync wrote: the rule files, and the deletion files still in place."""
+    """What a sync wrote: the rule files, the deletion files still in place, and the rule files
+    held back because their uid is still being deleted."""
 
     rules: tuple[str, ...]
     deletions: tuple[str, ...]
+    held: tuple[str, ...] = ()
 
 
 @dataclass
@@ -258,8 +260,10 @@ def sync(
             atomic(directory / name, text)
 
     written: list[str] = []
+    held: list[str] = []
     for uid, name in wanted.items():
         if uid in state.deleting:
+            held.append(name)
             continue
         state.rules[uid] = name
         atomic(state_path, state.text())
@@ -267,7 +271,7 @@ def sync(
         written.append(name)
 
     deletions = tuple(sorted(deletion(uid)[0] for uid in state.deleting))
-    return Written(tuple(sorted(written)), deletions)
+    return Written(tuple(sorted(written)), deletions, tuple(sorted(held)))
 
 
 def _yaml(document: dict[str, Any]) -> str:

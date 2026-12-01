@@ -29,11 +29,12 @@ RECORD_FILE = "provisioning-state.json"
 
 @dataclass(frozen=True)
 class Outcome:
-    """What one publish did, or why it could not."""
+    """What one publish did, why it could not, and why any deletion is still waiting."""
 
     alerts: files.Written | None = None
     dashboard: Path | None = None
     error: str | None = None
+    waiting: str | None = None
 
 
 async def confirm_gone(

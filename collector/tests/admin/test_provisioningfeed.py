@@ -133,3 +133,24 @@ async def test_a_run_that_raises_is_reported_and_returns_zero(tmp_path: Path) ->
         f = provisioningfeed.ProvisioningFeed(broken, client, tmp_path / "state")
         assert await f.refresh() == 0
     assert f.latest is not None and "configuration unreadable" in (f.latest.error or "")
+
+
+async def test_a_pending_deletion_without_a_connection_says_why_it_waits(tmp_path: Path) -> None:
+    alerts = tmp_path / "alerts"
+    document = ConfigDocument(
+        provisioning=ProvisioningEntry(datasource="u", alerts_dir=str(alerts))
+    )
+    async with httpx2.AsyncClient() as client:
+        f = feed(document, client, tmp_path / "state")
+        await f.refresh()
+        record = files.State.load(tmp_path / "state" / publish.RECORD_FILE, alerts)
+        record.deleting.append("ecowitt-damp")
+        files.atomic(tmp_path / "state" / publish.RECORD_FILE, record.text())
+        await f.refresh()
+    assert f.latest is not None
+    assert "no Grafana connection saved" in (f.latest.waiting or "")
+
+    from ecowitt.collector.admin import app
+
+    status = app._provisioning_status(app.AdminContext(settings=None, state=None, provisioning=f))  # type: ignore[arg-type]
+    assert "no Grafana connection saved" in status["deletions_waiting_because"]  # type: ignore[operator]

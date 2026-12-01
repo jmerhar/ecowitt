@@ -674,6 +674,8 @@ def _provisioning_status(context: AdminContext) -> dict[str, object]:
         "enabled": True,
         "rules_written": len(latest.alerts.rules) if latest.alerts else 0,
         "deletions_pending": len(latest.alerts.deletions) if latest.alerts else 0,
+        "deletions_waiting_because": latest.waiting,
+        "rules_held": list(latest.alerts.held) if latest.alerts else [],
         "dashboard": str(latest.dashboard) if latest.dashboard else None,
         "error": latest.error,
     }
