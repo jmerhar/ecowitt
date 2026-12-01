@@ -80,9 +80,7 @@ class TestRow:
         escaped."""
         payload = DAMP | {"receiver": r"Example house \(quiet\)"}
 
-        assert dict(notifications.row(payload, 0).tags)["receiver"] == (
-            "Example house (quiet)"
-        )
+        assert dict(notifications.row(payload, 0).tags)["receiver"] == ("Example house (quiet)")
 
     def test_values_that_are_not_text_are_left_out(self) -> None:
         payload = {"receiver": 3, "status": None, "groupLabels": {"alertname": 7}, "alerts": []}

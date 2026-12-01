@@ -6,6 +6,12 @@ the dashboard image (`ghcr.io/jmerhar/ecowitt-dashboard`), which share one versi
 data in a way that needs acting on. Any release can also ask for the Grafana dashboard or alert
 rules to be imported again. Either is listed under *Upgrading*.
 
+## Unreleased
+
+### Fixed
+
+- A test file that the lint step rejected is formatted. No behaviour changes.
+
 ## 3.7.3 — 2026-12-02
 
 ### Fixed
