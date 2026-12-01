@@ -6,16 +6,21 @@ the dashboard image (`ghcr.io/jmerhar/ecowitt-dashboard`), which share one versi
 data in a way that needs acting on. Any release can also ask for the Grafana dashboard or alert
 rules to be imported again. Either is listed under *Upgrading*.
 
-## 3.7.2 — 2026-12-01
+## Unreleased
 
 ### Fixed
 
-- The app's quiet contact point does not send resolve messages, as the house's quiet route expects.
 - A rule is recorded before its file is written, so an interrupted write is still deleted when the
   rule goes.
 - The provisioning files need the data source's uid. No default is assumed, and no file is written
   until it is set.
 - A push is refused while the station writes the rules or the dashboard to files.
+
+## 3.7.2 — 2026-12-01
+
+### Fixed
+
+- The app's quiet contact point does not send resolve messages, as the house's quiet route expects.
 
 ## 3.7.1 — 2026-12-01
 
