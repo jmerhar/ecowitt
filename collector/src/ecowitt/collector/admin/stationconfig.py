@@ -161,6 +161,25 @@ class GrafanaEntry(BaseModel):
         return self
 
 
+class ProvisioningEntry(BaseModel):
+    """Where the provisioning files are written for Grafana to load, and how they name Grafana."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: A directory Grafana loads alert rule files from. Nothing is written when unset.
+    alerts_dir: str | None = None
+    #: A directory Grafana loads the dashboard from. Nothing is written when unset.
+    dashboards_dir: str | None = None
+    #: The top-level folder the rules are provisioned into.
+    folder: str = "Weather"
+    #: The InfluxDB data source's uid, as the rules read it.
+    datasource: str = grafana.FILE_DATASOURCE
+    #: Where Grafana reaches this server's notification recording.
+    webhook_url: str = "http://ecowitt:2552/api/notifications"
+    #: The file Grafana reads the recording token from, through `$__file{...}`.
+    token_file: str = "/etc/grafana/ecowitt-recorder-token"
+
+
 class NotificationsEntry(BaseModel):
     """The token Grafana's webhook records notifications with. Only its hash is kept."""
 
@@ -179,6 +198,7 @@ class ConfigDocument(BaseModel):
     stations: list[StationEntry] = Field(default_factory=list)
     admin: AdminLogin | None = None
     grafana: GrafanaEntry | None = None
+    provisioning: ProvisioningEntry | None = None
     notifications: NotificationsEntry | None = None
 
     @model_validator(mode="after")

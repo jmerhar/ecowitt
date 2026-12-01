@@ -1,0 +1,20 @@
+{{ define "ecowitt.title" -}}
+{{ if eq .CommonLabels.alertname "DatasourceError" "DatasourceNoData" }}{{ if eq .Status "firing" }}Weather alert rule failing{{ else }}Weather alert rule working again{{ end }}
+{{- else if eq .Status "firing" }}{{ .CommonLabels.alertname }}{{ else }}{{ $title := print "Resolved: " .CommonLabels.alertname }}{{ range .Alerts.Resolved }}{{ with .Annotations.resolved_title }}{{ $title = . }}{{ end }}{{ end }}{{ $title }}{{ end }}
+{{- end }}
+
+{{ define "ecowitt.body" -}}
+{{ $headline := "" }}{{ range .Alerts.Firing }}{{ if .Annotations.headline }}{{ $headline = .Annotations.headline }}{{ end }}{{ end -}}
+{{ if $headline }}{{ $headline }}
+{{ $firing := .Alerts.Firing }}{{ range $i, $a := $firing }}{{ $seen := false }}{{ range $j, $b := $firing }}{{ if and (lt $j $i) (eq $b.Annotations.group $a.Annotations.group) }}{{ $seen = true }}{{ end }}{{ end }}{{ if not $seen }}{{ with $a.Annotations.group }}{{ . }}
+{{ end }}{{ range $firing }}{{ if eq .Annotations.group $a.Annotations.group }}- {{ .Annotations.item }}
+{{ end }}{{ end }}{{ end }}{{ end }}{{ else }}{{ range .Alerts.Firing }}{{ if eq .Labels.alertname "DatasourceError" "DatasourceNoData" }}{{ .Labels.rulename }} cannot be evaluated: {{ or .Annotations.Error "no data" }}
+{{ else }}{{ .Annotations.summary }}
+{{ end }}{{ end }}{{ end }}{{ range .Alerts.Resolved }}{{ if .Annotations.resolved }}{{ .Annotations.resolved }}{{ else }}{{ with or .Labels.room .Labels.station .Labels.rulename }}{{ . }}: {{ end }}back to normal.{{ end }}
+{{ end }}
+{{- end }}
+
+{{ define "ecowitt.type" -}}
+{{ if eq .CommonLabels.alertname "DatasourceError" "DatasourceNoData" }}{{ if eq .Status "firing" }}failure{{ else }}success{{ end }}
+{{- else if ne .Status "firing" }}success{{ else if eq .CommonLabels.severity "warning" }}warning{{ else }}info{{ end }}
+{{- end }}

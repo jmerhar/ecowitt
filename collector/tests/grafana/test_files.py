@@ -1,0 +1,236 @@
+"""The provisioning files: one per rule, written atomically, deleted through deleteRules."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ecowitt.collector.admin import grafana
+from ecowitt.collector.grafana import files
+from ecowitt.core.units import Units
+
+
+def document() -> dict[str, object]:
+    """The rules for the default units, as the renderer gives them."""
+    return grafana.provisioning(Units(), "weather")
+
+
+def parse(text: str) -> dict[str, object]:
+    """A written file, read back."""
+    return yaml.safe_load(text)
+
+
+def all_files() -> dict[str, str]:
+    """The rule files for every rule, folder Example."""
+    return files.rule_files(document(), folder="Example")
+
+
+def uid_of(name: str) -> str:
+    """A file name's uid."""
+    return name[: -len(".yaml")]
+
+
+def assert_never_both(directory: Path) -> None:
+    """No uid has a rule file and a deletion file at the same time: Grafana would delete it."""
+    names = {p.name for p in directory.glob("ecowitt-*.yaml")}
+    for name in names:
+        if name.startswith("ecowitt-delete-"):
+            assert name[len("ecowitt-delete-") : -len(".yaml")] + ".yaml" not in names, name
+
+
+def test_each_rule_is_its_own_file_with_its_own_group() -> None:
+    rules = [r for g in document()["groups"] for r in g["rules"]]  # type: ignore[index]
+    written = all_files()
+
+    assert sorted(written) == sorted(r["uid"] + ".yaml" for r in rules)
+    for name, text in written.items():
+        parsed = parse(text)
+        assert parsed["apiVersion"] == 1
+        (group,) = parsed["groups"]
+        assert group["name"] == uid_of(name)
+        assert group["folder"] == "Example"
+        (rule,) = group["rules"]
+        assert rule["uid"] == group["name"]
+
+
+def test_a_rule_keeps_its_uid_and_title() -> None:
+    written = all_files()
+    for group in document()["groups"]:  # type: ignore[index]
+        for rule in group["rules"]:
+            parsed = parse(written[rule["uid"] + ".yaml"])
+            assert parsed["groups"][0]["rules"][0]["title"] == rule["title"]
+
+
+def test_a_rule_without_the_prefix_is_refused() -> None:
+    bad = {
+        "apiVersion": 1,
+        "groups": [
+            {"orgId": 1, "name": "x", "folder": "F", "interval": "1m", "rules": [{"uid": "damp"}]}
+        ],
+    }
+    with pytest.raises(ValueError, match="lacks the 'ecowitt-' prefix"):
+        files.rule_files(bad, folder="F")
+
+
+def test_sync_writes_the_files_and_leaves_no_temporary_ones(tmp_path: Path) -> None:
+    written = all_files()
+    result = files.sync(tmp_path, written, tmp_path / "state.json", set())
+
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert set(written) <= set(names)
+    assert not [n for n in names if n.endswith(".tmp")]
+    assert result.deletions == ()
+    assert_never_both(tmp_path)
+
+
+def test_a_removed_rule_loses_its_rule_file_and_gains_a_deletion_file(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+
+    gone = next(iter(written))
+    smaller = {k: v for k, v in written.items() if k != gone}
+    result = files.sync(tmp_path, smaller, state, set())
+
+    uid = uid_of(gone)
+    assert not (tmp_path / gone).exists()
+    assert result.deletions == ("ecowitt-delete-" + uid + ".yaml",)
+    assert parse((tmp_path / result.deletions[0]).read_text()) == {
+        "apiVersion": 1,
+        "deleteRules": [{"orgId": 1, "uid": uid}],
+    }
+    assert_never_both(tmp_path)
+
+
+def test_a_deletion_stays_until_grafana_confirms_the_rule_is_gone(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+    gone = next(iter(written))
+    smaller = {k: v for k, v in written.items() if k != gone}
+    files.sync(tmp_path, smaller, state, set())
+    uid = uid_of(gone)
+
+    # Without a confirmation, a later sync leaves the deletion in place.
+    again = files.sync(tmp_path, smaller, state, set())
+    assert again.deletions == ("ecowitt-delete-" + uid + ".yaml",)
+    assert files.pending(state) == [uid]
+
+
+def test_a_confirmed_deletion_is_removed_and_the_rule_file_is_not_written_back(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+    gone = next(iter(written))
+    uid = uid_of(gone)
+    smaller = {k: v for k, v in written.items() if k != gone}
+    files.sync(tmp_path, smaller, state, set())
+
+    result = files.sync(tmp_path, smaller, state, {uid})
+
+    assert result.deletions == ()
+    assert not (tmp_path / ("ecowitt-delete-" + uid + ".yaml")).exists()
+    assert not (tmp_path / gone).exists()
+    assert files.pending(state) == []
+
+
+def test_a_returned_rule_waits_for_its_deletion_to_be_confirmed(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+    gone = next(iter(written))
+    uid = uid_of(gone)
+    smaller = {k: v for k, v in written.items() if k != gone}
+    files.sync(tmp_path, smaller, state, set())
+
+    # The rule is back in the files, but Grafana has not finished deleting it.
+    files.sync(tmp_path, written, state, set())
+    assert not (tmp_path / gone).exists()
+    assert (tmp_path / ("ecowitt-delete-" + uid + ".yaml")).exists()
+    assert_never_both(tmp_path)
+
+    # Once it is confirmed gone, the deletion goes and the rule comes back in the same sync.
+    files.sync(tmp_path, written, state, {uid})
+    assert (tmp_path / gone).exists()
+    assert not (tmp_path / ("ecowitt-delete-" + uid + ".yaml")).exists()
+    assert_never_both(tmp_path)
+
+
+def test_the_steps_never_leave_a_rule_and_its_deletion_together(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    written = all_files()
+    gone = next(iter(written))
+    smaller = {k: v for k, v in written.items() if k != gone}
+    uid = uid_of(gone)
+    sequence = [
+        (written, set()),
+        (smaller, set()),
+        (smaller, {uid}),
+        (written, set()),
+        (written, {uid}),
+        (smaller, set()),
+        (smaller, {uid}),
+    ]
+    for wanted, confirmed in sequence:
+        files.sync(tmp_path, wanted, state, confirmed)
+        assert_never_both(tmp_path)
+
+
+def test_an_unreadable_state_file_is_treated_as_none(tmp_path: Path) -> None:
+    state = tmp_path / "state.json"
+    state.write_text("not json", encoding="utf-8")
+    written = all_files()
+    result = files.sync(tmp_path, written, state, set())
+    assert result.deletions == ()
+    assert sorted(written) == sorted(p.name for p in tmp_path.glob("ecowitt-*.yaml"))
+
+
+def test_the_template_file_holds_the_shipped_source_unchanged() -> None:
+    source = files.TEMPLATE_SOURCE.read_text(encoding="utf-8")
+    parsed = parse(files.templates_yaml())
+    assert parsed["apiVersion"] == 1
+    (template,) = parsed["templates"]
+    assert template == {"orgId": 1, "name": "ecowitt", "template": source}
+    for define in ("ecowitt.title", "ecowitt.body", "ecowitt.type"):
+        assert f'define "{define}"' in source
+
+
+def test_a_rule_sync_leaves_the_template_file_alone(tmp_path: Path) -> None:
+    (tmp_path / files.TEMPLATES_FILE).write_text(files.templates_yaml(), encoding="utf-8")
+    written = all_files()
+    files.sync(tmp_path, written, tmp_path / "state.json", set())
+    gone = next(iter(written))
+    files.sync(
+        tmp_path, {k: v for k, v in written.items() if k != gone}, tmp_path / "state.json", set()
+    )
+    assert (tmp_path / files.TEMPLATES_FILE).read_text(encoding="utf-8") == files.templates_yaml()
+
+
+def test_the_contact_points_name_the_three_app_webhooks_and_their_token_file() -> None:
+    text = files.contact_points_yaml("http://ecowitt:2552/api/notifications", "/run/t")
+    parsed = parse(text)
+    names = [cp["name"] for cp in parsed["contactPoints"]]
+    assert (
+        names
+        == list(files.CONTACT_POINTS)
+        == [
+            "ecowitt-house-app",
+            "ecowitt-house-quiet-app",
+            "ecowitt-system-app",
+        ]
+    )
+    for cp in parsed["contactPoints"]:
+        (receiver,) = cp["receivers"]
+        assert receiver["type"] == "webhook"
+        assert receiver["settings"]["url"] == "http://ecowitt:2552/api/notifications"
+        assert receiver["secureSettings"]["authorization_credentials"] == "$__file{/run/t}"
+
+
+def test_no_token_value_is_written_into_the_contact_points() -> None:
+    text = files.contact_points_yaml("http://ecowitt:2552/api/notifications", "/run/t")
+    assert "authorization_credentials: $__file{/run/t}" in text
+    assert "glsa_" not in text and "Bearer " + "x" not in text
