@@ -310,7 +310,7 @@ class TestNotificationsPage:
         assert f"{lisbon:%-d %b %Y %H:%M}" in page and "(Europe/Lisbon)" in page
         assert "(UTC)" in page
         assert "<p>second line</p>" in page
-        assert reader.asked == [(None, "notification", timedelta(days=7))] and reader.closed
+        assert reader.asked[0] == (None, "notification", timedelta(days=7)) and reader.closed
 
     def test_a_station_located_but_with_no_zone_set_takes_its_coordinates_zone(
         self, rig: Rig
@@ -333,16 +333,16 @@ class TestNotificationsPage:
         assert page.count('<li class="resolved">') == 1
         assert '<li class="firing">' not in page
         assert '<option value="Heavy rain" >' in page.replace("selected", "")
-        assert reader.asked[-1][2] == timedelta(days=30)
+        assert reader.asked[0][2] == timedelta(days=30)
 
     @pytest.mark.parametrize("days", ["2", "x", "-1"])
     def test_a_span_not_offered_is_the_default(self, rig: Rig, days: str) -> None:
         reader = StandInReader()
         reading(rig, reader)
 
-        page = rig.client.get(f"/notifications?days={days}").text
+        page = rig.client.get(f"/notifications?tab=notifications&days={days}").text
 
-        assert reader.asked[-1][2] == timedelta(days=7)
+        assert reader.asked[0][2] == timedelta(days=7)
         assert "No notifications in the last 7 days." in page
 
     def test_only_the_newest_are_listed(self, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -355,10 +355,24 @@ class TestNotificationsPage:
         assert page.count("<li class=") == 2
         assert "Only the newest 2 are listed" in page
 
-    def test_it_says_how_to_start_recording(self, rig: Rig) -> None:
+    def test_the_setup_tab_opens_until_a_notification_has_arrived(self, rig: Rig) -> None:
         reading(rig, StandInReader())
+        html = rig.client.get("/notifications").text
+        assert "Set up notifications" in html
 
-        assert "start\n      recording on the" in rig.client.get("/notifications").text
+    def test_the_list_opens_once_a_notification_has_arrived(self, rig: Rig) -> None:
+        reader = StandInReader()
+        reading(rig, reader)
+        reader.found.append(sent(5, "Damp room"))
+        html = rig.client.get("/notifications").text
+        assert "No notifications have arrived yet" not in html
+        assert "Set up notifications" not in html
+
+    def test_setup_can_always_be_reached(self, rig: Rig) -> None:
+        reader = StandInReader()
+        reading(rig, reader)
+        reader.found.append(sent(5, "Damp room"))
+        assert "Set up notifications" in rig.client.get("/notifications?tab=setup").text
 
     def test_a_database_that_cannot_be_read_says_so(self, rig: Rig) -> None:
         assert "cannot be read back" in rig.client.get("/notifications").text

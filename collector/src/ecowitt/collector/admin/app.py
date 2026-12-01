@@ -763,6 +763,9 @@ def _grafana_view(
     }
 
 
+#: The start of time for asking whether any notification has ever been recorded.
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
 #: The spans the notifications page offers, in days, and the one it opens with.
 NOTIFICATION_DAYS = (1, 7, 30, 365)
 DEFAULT_NOTIFICATION_DAYS = 7
@@ -783,6 +786,9 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
         "items": [],
         "rules": [],
         "more": False,
+        "ever": False,
+        "tab": _tab(query.get("tab", ""), False),
+        "setup_files": [name for name in _grafana_files(context) if name.startswith("ecowitt-")],
     }
     reader = context.make_reader() if context.make_reader else None
     if reader is None:
@@ -804,6 +810,10 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
         return view
     finally:
         await reader.aclose()
+    view["ever"] = bool(
+        await reader.points(None, notifications.TABLE, ["message"], start=_EPOCH, end=end)
+    )
+    view["tab"] = _tab(query.get("tab", ""), bool(view["ever"]))
     view["rules"] = sorted({p.tags.get("rule", "") for p in points} - {""})
     chosen = [
         p
@@ -814,6 +824,14 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
     view["more"] = len(chosen) > NOTIFICATION_LIMIT
     view["items"] = [_notification(context, p) for p in chosen[:NOTIFICATION_LIMIT]]
     return view
+
+
+def _tab(requested: str, ever: bool) -> str:
+    """Which tab the notifications page shows: setup until a notification has arrived, unless the
+    page asks for the other tab; setup can always be reached."""
+    if requested in ("setup", "notifications"):
+        return requested
+    return "notifications" if ever else "setup"
 
 
 def _notification(context: AdminContext, point: Any) -> dict[str, object]:

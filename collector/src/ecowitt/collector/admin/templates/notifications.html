@@ -15,9 +15,34 @@
 {% block content %}
 <section>
   <h2>Notifications</h2>
-  {% if not recording %}
-    <p class="muted">Grafana's notifications are recorded once a webhook posts them here: start
-      recording on the <a href="/grafana">Grafana page</a>.</p>
+  <nav class="tabs">
+    <a href="/notifications?tab=notifications" {% if tab == 'notifications' %}class="here"{% endif %}>Notifications</a>
+    <a href="/notifications?tab=setup" {% if tab == 'setup' %}class="here"{% endif %}>Setup</a>
+  </nav>
+</section>
+{% if tab == 'setup' %}
+<section>
+  <h2>Set up notifications</h2>
+  <p>Grafana posts each notification it sends to this server, which keeps it and lists it here.
+    Set it up in three steps.</p>
+  <ol>
+    <li>Create the token on the <a href="/grafana#notifications">Grafana page</a>, under
+      <em>Record notifications</em>. It is shown once; keep it.</li>
+    <li>Save the token into the file Grafana reads for it (the token file on the Grafana page), so
+      the contact points can send it.</li>
+    <li>Load the files below into Grafana, or write them into its provisioning directories.</li>
+  </ol>
+  <div class="copy">
+    {% for name in setup_files %}<a href="/grafana/{{ name }}">Download {{ name }}</a> {% endfor %}
+  </div>
+  <p class="muted">Route each ecowitt alert to its contact point and to the app's contact point;
+    the app's contact points are the ones named <code>ecowitt-…-app</code> in the files.</p>
+</section>
+{% else %}
+<section>
+  {% if not ever %}
+    <p class="muted">No notifications have arrived yet. Set up recording in the
+      <a href="/notifications?tab=setup">Setup</a> tab.</p>
   {% endif %}
   <form method="get" action="/notifications" class="filters">
     <div><label for="days">Within</label>
@@ -58,4 +83,5 @@
     <p class="muted">No notifications {{ 'in the last day' if days == 1 else 'in the last ' ~ days ~ ' days' }}{% if rule or status %} that match{% endif %}.</p>
   {% endif %}
 </section>
+{% endif %}
 {% endblock %}
