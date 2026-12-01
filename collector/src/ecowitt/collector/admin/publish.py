@@ -44,11 +44,21 @@ async def confirm_gone(
     Any other answer, or a failure to ask, leaves the uid out, so its deletion file stays.
     """
     gone: set[str] = set()
+    base = url.rstrip("/")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    try:
+        health = await client.get(base + "/api/health", timeout=lookups.TIMEOUT_SECONDS)
+    except httpx2.RequestError as exc:
+        logger.info("cannot reach Grafana to confirm deletions: %s", type(exc).__name__)
+        return gone
+    if health.status_code != 200:
+        # A 404 from an address that is not Grafana's rule API proves nothing about the rule.
+        return gone
     for uid in uids:
         try:
             response = await client.get(
-                url.rstrip("/") + f"/api/v1/provisioning/alert-rules/{uid}",
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                base + f"/api/v1/provisioning/alert-rules/{uid}",
+                headers=headers,
                 timeout=lookups.TIMEOUT_SECONDS,
             )
         except httpx2.RequestError as exc:

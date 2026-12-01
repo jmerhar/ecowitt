@@ -387,3 +387,19 @@ class TestNotificationsPage:
 
         assert "Could not read the notifications: connection refused" in page
         assert reader.closed
+
+
+class ClosingReader(StandInReader):
+    """A reader that refuses every query once it has been closed, as the real one does."""
+
+    async def points(self, station, table, fields, *, start, end):  # noqa: ANN001, ANN201
+        if self.closed:
+            raise RuntimeError("Cannot send a request, as the client has been closed.")
+        return await super().points(station, table, fields, start=start, end=end)
+
+
+def test_the_page_works_when_the_reader_closes_after_each_read(rig: Rig) -> None:
+    reader = ClosingReader([sent(5, "Damp room")])
+    reading(rig, reader)
+    assert rig.client.get("/notifications?tab=notifications").status_code == 200
+    assert reader.closed

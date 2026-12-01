@@ -54,11 +54,13 @@ async def test_a_pending_deletion_is_removed_once_grafana_answers_404(tmp_path: 
     uid = "ecowitt-damp"
     (alerts / (uid + ".yaml")).unlink()
     files.atomic(alerts / files.deletion(uid)[0], files.deletion(uid)[1])
-    record = files.State.load(state / publish.RECORD_FILE)
+    record = files.State.load(state / publish.RECORD_FILE, alerts)
     record.deleting.append(uid)
     files.atomic(state / publish.RECORD_FILE, record.text())
 
     def respond(received: Received) -> tuple[int, str]:
+        if received.path == "/api/health":
+            return 200, "{}"
         return 404, "{}"
 
     async with serving(StubInflux("http://127.0.0.1", respond=respond)) as stub:

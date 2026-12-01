@@ -33,6 +33,8 @@ def grafana_answers(
     def answer(method: str, path: str) -> tuple[int, object]:
         if path == "/api/user":
             return 200, {"login": "sa-ecowitt"}
+        if path == "/api/v1/provisioning/alert-rules":
+            return 200, []
         if path == "/api/datasources":
             return 200, [SOURCE] if sources is None else sources
         if path == "/api/search":
@@ -431,7 +433,7 @@ class TestPushPage:
             response = rig.post("/grafana/push", {})
 
         assert response.status_code == 400
-        assert "give its service account the Editor role" in response.text
+        assert "could not say where" in response.text
 
     def test_without_a_connection_there_is_nothing_to_push_to(self, rig: Rig) -> None:
         response = rig.post("/grafana/push", {})
@@ -562,9 +564,32 @@ class TestProvisioningPage:
             "Example",
         )
 
-    def test_blank_directories_turn_the_files_off(self, rig: Rig) -> None:
-        rig.post("/grafana/provisioning", {"alerts_dir": "/alerting"})
-        rig.post("/grafana/provisioning", {"alerts_dir": "", "dashboards_dir": ""})
+    def test_blank_directories_turn_the_files_off_and_keep_the_other_settings(
+        self, rig: Rig
+    ) -> None:
+        rig.post("/grafana/provisioning", {"alerts_dir": "/alerting", "folder": "Example"})
+        rig.post(
+            "/grafana/provisioning", {"alerts_dir": "", "dashboards_dir": "", "folder": "Example"}
+        )
+        saved = rig.store.document.provisioning
+        assert saved is not None
+        assert saved.alerts_dir is None and saved.dashboards_dir is None
+        assert saved.folder == "Example"
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("alerts_dir", "alerting"),
+            ("token_file", "/etc/x}, $__file{/y"),
+            ("webhook_url", "ftp://example/"),
+            ("folder", "a\nb"),
+        ],
+    )
+    def test_a_value_that_would_break_a_file_is_refused(
+        self, rig: Rig, field: str, value: str
+    ) -> None:
+        response = rig.post("/grafana/provisioning", {field: value})
+        assert response.status_code == 400
         assert rig.store.document.provisioning is None
 
     def test_a_new_file_is_served_as_yaml(self, rig: Rig) -> None:
@@ -596,3 +621,21 @@ class TestProvisioningPage:
             response = rig.post("/grafana/push", {"what": "rules"})
         assert response.status_code == 400
         assert "come from files" in response.text
+
+
+class TestProvenanceFailsClosed:
+    async def test_a_failed_rule_listing_is_unknown_and_refuses_a_rules_push(self) -> None:
+        async with (
+            serving(stub(lambda _m, _p: (500, {"message": "boom"}))) as s,
+            httpx2.AsyncClient() as client,
+        ):
+            found = await grafana.provenance(client, {**SAVED, "url": s.url})
+            assert "rules" in found.unknown
+            with pytest.raises(grafana.GrafanaError, match="could not say where"):
+                await grafana.push(
+                    client, {**SAVED, "url": s.url}, Units(), "1", grafana.PARTS["rules"]
+                )
+
+    def test_a_missing_dashboard_is_known_not_unknown(self) -> None:
+        found = grafana.Provenance(rules=None, dashboard=None)
+        assert grafana.refused_by(frozenset({"dashboard"}), found) is None

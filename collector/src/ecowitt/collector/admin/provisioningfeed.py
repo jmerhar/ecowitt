@@ -9,6 +9,7 @@ a connection a pending deletion waits, which is what the record of it is kept fo
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from ecowitt.collector.grafana import files
 
 #: How often the files are checked against the configuration when nothing has changed.
 INTERVAL_SECONDS = 3600
+
+logger = logging.getLogger(__name__)
 
 
 class ProvisioningFeed:
@@ -53,14 +56,20 @@ class ProvisioningFeed:
         if entry is None or not (entry.alerts_dir or entry.dashboards_dir):
             self.latest = None
             return 0
-        pending = files.pending(self._state_dir / publish.RECORD_FILE)
-        connection = document.grafana
-        gone: set[str] = set()
-        if pending and connection is not None:
-            gone = await publish.confirm_gone(
-                self._client, connection.url, connection.token, pending
-            )
-        self.latest = publish.publish(entry, document.units, self._state_dir, gone)
+        try:
+            alerts = Path(entry.alerts_dir) if entry.alerts_dir else self._state_dir
+            pending = files.pending(self._state_dir / publish.RECORD_FILE, alerts)
+            connection = document.grafana
+            gone: set[str] = set()
+            if pending and connection is not None:
+                gone = await publish.confirm_gone(
+                    self._client, connection.url, connection.token, pending
+                )
+            self.latest = publish.publish(entry, document.units, self._state_dir, gone)
+        except Exception as exc:  # noqa: BLE001 - a failed run is reported, and the next one tries
+            logger.exception("provisioning files: the run failed")
+            self.latest = publish.Outcome(error=f"{type(exc).__name__}: {exc}")
+            return 0
         written = self.latest.alerts.rules if self.latest.alerts else ()
         return len(written) + (1 if self.latest.dashboard else 0)
 

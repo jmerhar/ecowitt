@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -116,7 +117,7 @@ def test_a_deletion_stays_until_grafana_confirms_the_rule_is_gone(tmp_path: Path
     # Without a confirmation, a later sync leaves the deletion in place.
     again = files.sync(tmp_path, smaller, state, set())
     assert again.deletions == ("ecowitt-delete-" + uid + ".yaml",)
-    assert files.pending(state) == [uid]
+    assert files.pending(state, tmp_path) == [uid]
 
 
 def test_a_confirmed_deletion_is_removed_and_the_rule_file_is_not_written_back(
@@ -135,7 +136,7 @@ def test_a_confirmed_deletion_is_removed_and_the_rule_file_is_not_written_back(
     assert result.deletions == ()
     assert not (tmp_path / ("ecowitt-delete-" + uid + ".yaml")).exists()
     assert not (tmp_path / gone).exists()
-    assert files.pending(state) == []
+    assert files.pending(state, tmp_path) == []
 
 
 def test_a_returned_rule_waits_for_its_deletion_to_be_confirmed(tmp_path: Path) -> None:
@@ -243,3 +244,82 @@ def test_the_combined_rules_file_holds_every_rule_as_its_file_does() -> None:
     assert sorted(combined["groups"], key=lambda g: g["name"]) == sorted(
         per_file, key=lambda g: g["name"]
     )
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        ["written", "smaller", "smaller:confirmed", "written", "written:confirmed"],
+        ["written", "smaller", "written", "written:confirmed"],
+        ["written", "smaller", "smaller:confirmed"],
+    ],
+)
+@pytest.mark.parametrize("crash_at", range(1, 40))
+def test_a_crash_at_any_write_never_leaves_a_rule_beside_its_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crash_at: int, sequence: list[str]
+) -> None:
+    """Interrupt a run at each write in turn, then run the sequence on: no state of the directory
+    may hold a rule file and its deletion file together, and the next run finishes the job."""
+    state = tmp_path / "state.json"
+    written = all_files()
+    gone = next(iter(written))
+    uid = uid_of(gone)
+    smaller = {k: v for k, v in written.items() if k != gone}
+    options = {"written": written, "smaller": smaller}
+    steps = []
+    for item in sequence:
+        name, _, flag = item.partition(":")
+        steps.append((options[name], {uid} if flag == "confirmed" else set()))
+    real = files.atomic
+    calls = {"n": 0}
+
+    def crashing(path: Path, text: str) -> None:
+        calls["n"] += 1
+        if calls["n"] == crash_at:
+            raise OSError("interrupted")
+        real(path, text)
+
+    monkeypatch.setattr(files, "atomic", crashing)
+    for wanted, confirmed in steps:
+        with contextlib.suppress(OSError):
+            files.sync(tmp_path, wanted, state, confirmed)
+        assert_never_both(tmp_path)
+
+    monkeypatch.setattr(files, "atomic", real)
+    files.sync(tmp_path, written, state, {uid})
+    assert_never_both(tmp_path)
+    assert (tmp_path / gone).exists() and not (
+        tmp_path / ("ecowitt-delete-" + uid + ".yaml")
+    ).exists()
+
+
+def test_a_lost_state_file_is_rebuilt_from_the_directory(tmp_path: Path) -> None:
+    """A state file that is gone must not strand a rule file: it is rebuilt from the files."""
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+    state.unlink()
+    gone = next(iter(written))
+    uid = uid_of(gone)
+    result = files.sync(tmp_path, {k: v for k, v in written.items() if k != gone}, state, set())
+    assert not (tmp_path / gone).exists()
+    assert result.deletions == ("ecowitt-delete-" + uid + ".yaml",)
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["[]", '{"rules": 5, "deleting": []}', '{"rules": {}, "deleting": "zz"}', "not json"],
+)
+def test_a_malformed_state_file_is_rebuilt_not_trusted(tmp_path: Path, content: str) -> None:
+    state = tmp_path / "state.json"
+    state.write_text(content, encoding="utf-8")
+    written = all_files()
+    result = files.sync(tmp_path, written, state, set())
+    assert result.deletions == ()
+    assert not list(tmp_path.glob("ecowitt-delete-*"))
+
+
+def test_files_are_readable_by_other_accounts(tmp_path: Path) -> None:
+    files.sync(tmp_path, all_files(), tmp_path / "state.json", set())
+    for path in tmp_path.glob("ecowitt-*.yaml"):
+        assert path.stat().st_mode & 0o777 == 0o644

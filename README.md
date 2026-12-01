@@ -448,7 +448,7 @@ station keeps until Grafana's rule API answers 404 for that uid; the station ask
 the connection on the same page, so a deletion waits while no connection is saved, and the token
 must stay until none is pending.
 
-Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the push
+Changing the alert directory leaves the rule files in the old one; remove them there. Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the push
 for them and says why, and the server refuses it. Downloads of every file are on the same page.
 
 ### Recording notifications

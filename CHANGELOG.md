@@ -26,6 +26,7 @@ rules to be imported again. Either is listed under *Upgrading*.
   startup.
 - A removed rule is deleted by a file the station keeps until Grafana confirms it is gone, so the
   Grafana connection (with its token) must stay saved while a deletion is pending.
+- Changing the alert directory leaves the rule files in the old directory; remove them there.
 
 ## 3.6.2 — 2026-12-01
 

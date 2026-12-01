@@ -66,6 +66,8 @@ async def test_only_a_404_confirms_a_rule_is_gone(status: int, expected: set[str
     from ecowitt.core.testing import Received, StubInflux, serving
 
     def respond(received: Received) -> tuple[int, str]:
+        if received.path == "/api/health":
+            return 200, "{}"
         assert received.path == "/api/v1/provisioning/alert-rules/ecowitt-damp"
         assert received.headers.get("authorization") == "Bearer tok"
         return status, "{}"
@@ -103,3 +105,37 @@ def test_the_contact_points_are_written_with_the_rules(tmp_path: Path) -> None:
     assert (alerts / files.CONTACT_POINTS_FILE).read_text(encoding="utf-8") == (
         files.contact_points_yaml("http://w/x", "/t")
     )
+
+
+async def test_a_404_from_something_that_is_not_grafana_confirms_nothing() -> None:
+    import httpx2
+
+    from ecowitt.core.testing import Received, StubInflux, serving
+
+    def respond(received: Received) -> tuple[int, str]:
+        return 404, "{}"
+
+    async with (
+        serving(StubInflux("http://127.0.0.1", respond=respond)) as stub,
+        httpx2.AsyncClient() as client,
+    ):
+        gone = await publish.confirm_gone(client, stub.url, "tok", ["ecowitt-damp"])
+    assert gone == set()
+
+
+async def test_a_server_error_does_not_confirm_a_rule_gone() -> None:
+    import httpx2
+
+    from ecowitt.core.testing import Received, StubInflux, serving
+
+    def respond(received: Received) -> tuple[int, str]:
+        if received.path == "/api/health":
+            return 200, "{}"
+        return 500, "{}"
+
+    async with (
+        serving(StubInflux("http://127.0.0.1", respond=respond)) as stub,
+        httpx2.AsyncClient() as client,
+    ):
+        gone = await publish.confirm_gone(client, stub.url, "tok", ["ecowitt-damp"])
+    assert gone == set()

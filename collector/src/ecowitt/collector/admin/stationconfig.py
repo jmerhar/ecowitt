@@ -33,6 +33,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Self
@@ -178,6 +179,27 @@ class ProvisioningEntry(BaseModel):
     webhook_url: str = "http://ecowitt:2552/api/notifications"
     #: The file Grafana reads the recording token from, through `$__file{...}`.
     token_file: str = "/etc/grafana/ecowitt-recorder-token"
+
+    @model_validator(mode="after")
+    def _checked(self) -> Self:
+        """Refuse values that would not make a valid file, or that name a relative path.
+
+        The token file is written inside a `$__file{...}` reference, so it may hold nothing that
+        would end or change that reference.
+        """
+        for attribute in ("alerts_dir", "dashboards_dir"):
+            path = getattr(self, attribute)
+            if path is not None and not path.startswith("/"):
+                raise ValueError(f"{attribute} must be an absolute path")
+        if not re.fullmatch(r"/[A-Za-z0-9._/-]+", self.token_file):
+            raise ValueError("token_file must be an absolute path of letters, digits and ._/-")
+        if not re.fullmatch(r"https?://[A-Za-z0-9._:/-]+", self.webhook_url):
+            raise ValueError("webhook_url must be an http or https address")
+        if not re.fullmatch(r"[A-Za-z0-9._ -]+", self.folder):
+            raise ValueError("folder may hold letters, digits and . _ - and spaces")
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", self.datasource):
+            raise ValueError("datasource may hold letters, digits and . _ -")
+        return self
 
 
 class NotificationsEntry(BaseModel):

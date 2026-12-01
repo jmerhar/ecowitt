@@ -9,6 +9,7 @@ Grafana's open-source edition lets a service account provision rules only with t
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -44,6 +45,10 @@ SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 class GrafanaError(Exception):
     """Grafana could not be reached or refused a step, in words for the page."""
+
+
+class GrafanaMissing(GrafanaError):
+    """Grafana answered 404: the item asked for does not exist."""
 
 
 def values_of(saved: Mapping[str, str]) -> dict[str, str]:
@@ -121,6 +126,8 @@ class Provenance:
 
     rules: bool | None
     dashboard: bool | None
+    #: The parts whose state Grafana could not be asked about; a push over them is refused.
+    unknown: frozenset[str] = frozenset()
 
 
 #: The dashboard's uid in the file the collector writes, as the push creates it.
@@ -128,27 +135,49 @@ DASHBOARD_UID = "ecowitt-weather"
 
 
 async def provenance(client: httpx2.AsyncClient, saved: Mapping[str, str]) -> Provenance:
-    """Where Grafana holds the station's rules and dashboard from, as far as it will say."""
+    """Where Grafana holds the station's rules and dashboard from, as far as it will say.
+
+    Both are asked for at once. An item that does not exist is None; one that could not be asked
+    about is listed in `unknown`.
+    """
     values = values_of(saved)
+    rules_answer, dashboard_answer = await asyncio.gather(
+        _call(client, values, "GET", "/api/v1/provisioning/alert-rules"),
+        _call(client, values, "GET", f"/api/dashboards/uid/{DASHBOARD_UID}"),
+        return_exceptions=True,
+    )
     rules: bool | None = None
     dashboard: bool | None = None
-    try:
-        listed = await _call(client, values, "GET", "/api/v1/provisioning/alert-rules")
-        ours = [r for r in listed if str(r.get("uid", "")).startswith(files.PREFIX)]
+    unknown: set[str] = set()
+    if isinstance(rules_answer, BaseException):
+        if not isinstance(rules_answer, GrafanaError):
+            raise rules_answer
+        unknown.add("rules")
+    else:
+        ours = [r for r in rules_answer if str(r.get("uid", "")).startswith(files.PREFIX)]
         if ours:
             rules = any(r.get("provenance") == "file" for r in ours)
-    except GrafanaError:
-        rules = None
-    try:
-        found = await _call(client, values, "GET", f"/api/dashboards/uid/{DASHBOARD_UID}")
-        dashboard = bool(found.get("meta", {}).get("provisioned"))
-    except GrafanaError:
-        dashboard = None
-    return Provenance(rules, dashboard)
+    if isinstance(dashboard_answer, BaseException):
+        if isinstance(dashboard_answer, GrafanaMissing):
+            dashboard = None
+        elif isinstance(dashboard_answer, GrafanaError):
+            unknown.add("dashboard")
+        else:
+            raise dashboard_answer
+    else:
+        dashboard = bool(dashboard_answer.get("meta", {}).get("provisioned"))
+    return Provenance(rules, dashboard, frozenset(unknown))
 
 
 def refused_by(parts: frozenset[str], found: Provenance) -> str | None:
     """Why a push of `parts` is refused, given where Grafana holds the items; None to allow it."""
+    unknown = sorted(parts & found.unknown)
+    if unknown:
+        return (
+            "Grafana could not say where "
+            + " and ".join(unknown)
+            + " come from, so it is not pushed"
+        )
     if "rules" in parts and found.rules:
         return "the alert rules come from files on the station; change the files, not Grafana"
     if "dashboard" in parts and found.dashboard:
@@ -257,6 +286,8 @@ async def _call(
         raise GrafanaError("it refused the token")
     if status == 403:
         raise GrafanaError("the token may not do this; give its service account the Editor role")
+    if status == 404:
+        raise GrafanaMissing(f"it has no {path}")
     if status >= 400:
         raise GrafanaError(f"it answered {status}{_reason(response)}")
     try:

@@ -247,6 +247,11 @@ class AdminContext:
     sink: Sink | None = None
     #: Writes the provisioning files the configuration names; None for processes without one.
     provisioning: ProvisioningFeed | None = None
+    #: Whether a notification has been seen in the database; once true it stays true, so the
+    #: notifications page need not ask again.
+    notifications_seen: bool = False
+    #: Where Grafana held the station's items the last time the Grafana page asked.
+    last_provenance: grafana.Provenance | None = None
     #: A reader of the configured database, for the notifications page; None when it cannot be
     #: read back.
     make_reader: Callable[[], Reader | None] | None = None
@@ -492,7 +497,9 @@ def build_app(context: AdminContext) -> FastAPI:
     @app.get("/grafana")
     async def grafana_page(request: Request) -> Response:
         found = await _grafana_provenance(context)
-        return _render(request, context, "grafana.html", _grafana_view(context, provenance=found))
+        if found is not None:
+            context.last_provenance = found
+        return _render(request, context, "grafana.html", _grafana_view(context))
 
     @app.get("/grafana/{name}")
     async def grafana_file(name: str) -> Response:
@@ -539,6 +546,9 @@ def build_app(context: AdminContext) -> FastAPI:
         parts = grafana.PARTS.get(form.get("what", "both"))
         if parts is None:
             return _grafana_error(request, context, "Choose what to push.")
+        found = await _grafana_provenance(context)
+        if found is not None:
+            context.last_provenance = found
         try:
             done = await _with_client(
                 context,
@@ -738,6 +748,8 @@ def _grafana_view(
     files_ = _grafana_files(context)
     kinds = (Kind.TEMPERATURE, Kind.PRESSURE, Kind.RAIN, Kind.SPEED)
     feed = context.provisioning
+    if provenance is None:
+        provenance = context.last_provenance
     return {
         "units": ", ".join(SYMBOLS[from_canonical(k, 0.0, units)[1]] for k in kinds),
         "dashboard": files_["weather.json"][1],
@@ -805,14 +817,18 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
             start=end - timedelta(days=days),
             end=end,
         )
+        if context.notifications_seen:
+            view["ever"] = True
+        else:
+            view["ever"] = bool(
+                await reader.points(None, notifications.TABLE, ["message"], start=_EPOCH, end=end)
+            )
+            context.notifications_seen = bool(view["ever"])
     except ReadError as exc:
         view["error"] = f"Could not read the notifications: {exc}"
         return view
     finally:
         await reader.aclose()
-    view["ever"] = bool(
-        await reader.points(None, notifications.TABLE, ["message"], start=_EPOCH, end=end)
-    )
     view["tab"] = _tab(query.get("tab", ""), bool(view["ever"]))
     view["rules"] = sorted({p.tags.get("rule", "") for p in points} - {""})
     chosen = [
@@ -896,21 +912,22 @@ PROVISIONING_FIELDS = (
 def _save_provisioning(request: Request, context: AdminContext, form: dict[str, str]) -> Response:
     """Save the provisioning settings; a form with every field blank turns the files off."""
     values = {name: form.get(name, "").strip() for name in PROVISIONING_FIELDS}
-    if not any(values[name] for name in ("alerts_dir", "dashboards_dir")):
-        entry = None
-    else:
-        defaults = ProvisioningEntry().model_dump()
+    defaults = ProvisioningEntry().model_dump()
+    try:
         entry = ProvisioningEntry(
             alerts_dir=values["alerts_dir"] or None,
             dashboards_dir=values["dashboards_dir"] or None,
             **{name: values[name] or defaults[name] for name in PROVISIONING_FIELDS[2:]},
         )
+    except ValidationError as exc:
+        return _setup_error(request, context, _validation_message(exc))
     document = context.document.model_copy(update={"provisioning": entry})
+    turned_off = not (entry.alerts_dir or entry.dashboards_dir)
     return _save(
         request,
         context,
         document,
-        "Provisioning settings saved." if entry else "Provisioning files turned off.",
+        "Provisioning files turned off." if turned_off else "Provisioning settings saved.",
         page="/grafana",
     )
 
