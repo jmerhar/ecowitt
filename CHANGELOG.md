@@ -6,6 +6,17 @@ the dashboard image (`ghcr.io/jmerhar/ecowitt-dashboard`), which share one versi
 data in a way that needs acting on. Any release can also ask for the Grafana dashboard or alert
 rules to be imported again. Either is listed under *Upgrading*.
 
+## Unreleased
+
+### Changed
+
+- The *Air the bathroom* alert's description no longer states a 30-minute hold that its rule
+  does not have. The rule itself is unchanged.
+
+### Upgrading
+
+- Import the Grafana alert rules again to update the live description. No rule's state changes.
+
 ## 3.6.1 — 2026-11-16
 
 ### Changed
