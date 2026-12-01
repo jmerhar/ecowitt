@@ -6,6 +6,27 @@ the dashboard image (`ghcr.io/jmerhar/ecowitt-dashboard`), which share one versi
 data in a way that needs acting on. Any release can also ask for the Grafana dashboard or alert
 rules to be imported again. Either is listed under *Upgrading*.
 
+## Unreleased
+
+### Added
+
+- The Grafana page can write the files Grafana loads for provisioning, into directories the
+  station names: one file per alert rule and the notification template and contact points into
+  the alert directory, and the dashboard into the dashboard directory. The station writes them
+  at startup, after a settings change and hourly. Pushing still works for those who want it.
+- Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the
+  push and says why, and the server refuses it.
+- The notifications page has a *Setup* tab, shown until the first notification arrives, with the
+  files to load and the steps to record notifications.
+
+### Upgrading
+
+- To write the files, name the directories in the *Provisioning files* section of the Grafana
+  page. Restart Grafana after the station has written them; Grafana applies file changes at
+  startup.
+- A removed rule is deleted by a file the station keeps until Grafana confirms it is gone, so the
+  Grafana connection (with its token) must stay saved while a deletion is pending.
+
 ## 3.6.2 — 2026-12-01
 
 ### Changed

@@ -429,9 +429,32 @@ role: in Grafana, *Administration → Users and access → Service accounts*, ad
 and a token for it. The token is kept in `config.yaml` beside the database's and never shown
 again.
 
+### Provisioning files
+
+Instead of pushing, the station can write the files Grafana loads itself, so a change to the
+station takes effect in Grafana without copying anything. Name the directories in the Grafana
+page's *Provisioning files* section, and the station writes into them when it starts, when those
+settings change, and hourly:
+
+- **Alert directory:** one file per alert rule, each a one-rule group in the *folder* (*Weather*
+  unless another is named), with the notification template (`ecowitt-templates.yaml`) and the
+  app's contact points (`ecowitt-contact-points.yaml`) beside them.
+- **Dashboard directory:** `weather.json`, for Grafana's dashboard file provider.
+
+Each file is replaced atomically, so Grafana never reads half of one. Grafana applies the files
+when it starts: restart it after the station has written them. A rule keeps its uid, so a changed
+title updates it in place. A removed rule is deleted through a `deleteRules` file, which the
+station keeps until Grafana's rule API answers 404 for that uid; the station asks Grafana through
+the connection on the same page, so a deletion waits while no connection is saved, and the token
+must stay until none is pending.
+
+Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the push
+for them and says why, and the server refuses it. Downloads of every file are on the same page.
+
 ### Recording notifications
 
-The Grafana page can also record every notification Grafana sends. *Start recording* makes a
+The Grafana page can also record every notification Grafana sends. The notifications page's
+*Setup* tab, shown until the first notification arrives, lists the steps. *Start recording* makes a
 token, shown once (only its hash is kept in `config.yaml`); then add a second **Webhook**
 integration to each contact point whose notifications to record, beside the one that delivers
 them:

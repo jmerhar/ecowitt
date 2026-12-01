@@ -142,7 +142,10 @@ dashboard/web/    the dashboard's page: Svelte 5, Vite, TypeScript, uPlot; a thi
 dashboard/Dockerfile  builds the page in a Node stage and serves it from the API's image
 grafana/          weather.json, the dashboard, and alerts.json, the alert rules: the collector's
                   templates rendered for the default units (make grafana); a renamed table or
-                  field fails tests/grafana rather than blanking a panel or silencing an alert
+                  field fails tests/grafana rather than blanking a panel or silencing an alert.
+                  files.py writes the provisioning files (one rule per file, deletions, the
+                  contact points and the template in templates/); the admin's publish.py and
+                  provisioningfeed.py keep them written
 bruno/            the Bruno collection: a request, with assertions, for every read endpoint of
                   the dashboard and the admin listener; environments/ keeps only local and example
                   (tests/test_bruno.py in dashboard/api and collector/tests/server guard both)
@@ -215,6 +218,10 @@ CHANGELOG.md      every release's notes; new work goes under `## Unreleased`
   and windows are the alert rules' (`test_the_thresholds_match_the_alert_rules`), and *Air the
   bathroom* speaks only for a room below the level *Damp room* clears at, over the same six
   hours, so the two never fire together; change them together.
+- **A rule file and its deletion file never coexist.** Grafana deletes a rule on every start while
+  a `deleteRules` file names its uid, so the writer removes a deletion file only once Grafana's
+  rule API answers 404 for that uid, and writes a rule file for a uid only after that. The steps
+  are in `files.sync`, and its tests cover each step.
 - **The rule file and the API spell a rule differently.** `grafana/alerts.json` is a
   provisioning file, which reads `keepFiringFor` and silently drops keys it does not know; the
   provisioning API takes `keep_firing_for` and the interval in seconds. `admin/grafana.py`
