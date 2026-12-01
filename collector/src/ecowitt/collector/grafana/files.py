@@ -180,12 +180,12 @@ def contact_points_yaml(webhook_url: str, token_file: str) -> str:
                         {
                             "uid": name,
                             "type": "webhook",
+                            # The token is a reference, not a value. It sits in settings, not in
+                            # secureSettings: Grafana drops a $__file secret kept in secureSettings.
                             "settings": {
                                 "url": webhook_url,
                                 "httpMethod": "POST",
                                 "authorization_scheme": "Bearer",
-                            },
-                            "secureSettings": {
                                 "authorization_credentials": "$__file{" + token_file + "}",
                             },
                         }
