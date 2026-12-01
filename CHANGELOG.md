@@ -6,6 +6,14 @@ the dashboard image (`ghcr.io/jmerhar/ecowitt-dashboard`), which share one versi
 data in a way that needs acting on. Any release can also ask for the Grafana dashboard or alert
 rules to be imported again. Either is listed under *Upgrading*.
 
+## Unreleased
+
+### Fixed
+
+- The app's contact points keep their bearer token. Grafana drops a token read from a file when it
+  is kept as a secure setting, so the contacts sent without credentials; the token reference now
+  sits in the contact point's settings.
+
 ## 3.7.0 — 2026-12-01
 
 ### Added
