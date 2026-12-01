@@ -38,6 +38,7 @@ from ecowitt.collector.admin.calibration import CalibrationMonitor
 from ecowitt.collector.admin.configstore import ConfigStore
 from ecowitt.collector.admin.modelcompare import judge
 from ecowitt.collector.admin.modelfeed import ModelFeed
+from ecowitt.collector.admin.provisioningfeed import ProvisioningFeed
 from ecowitt.collector.admin.stationconfig import (
     AdminLogin,
     ConfigDocument,
@@ -243,6 +244,8 @@ class AdminContext:
     stations: list[str] = field(default_factory=list)
     #: Where rows the admin listener itself writes go -- the notifications Grafana sends.
     sink: Sink | None = None
+    #: Writes the provisioning files the configuration names; None for processes without one.
+    provisioning: ProvisioningFeed | None = None
     #: A reader of the configured database, for the notifications page; None when it cannot be
     #: read back.
     make_reader: Callable[[], Reader | None] | None = None
@@ -586,6 +589,7 @@ def _status(context: AdminContext) -> dict[str, object]:
         },
         "recompute": _recompute_status(context),
         "grafana": _grafana_status(context),
+        "provisioning": _provisioning_status(context),
     }
 
 
@@ -628,6 +632,21 @@ def _database_status(context: AdminContext) -> dict[str, object]:
         "configured": True,
         "last_error": database.last_error if database else None,
         **values,
+    }
+
+
+def _provisioning_status(context: AdminContext) -> dict[str, object]:
+    """What the provisioning feed last wrote: the rule files, the dashboard, and any error."""
+    feed = context.provisioning
+    latest = feed.latest if feed is not None else None
+    if latest is None:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "rules_written": len(latest.alerts.rules) if latest.alerts else 0,
+        "deletions_pending": len(latest.alerts.deletions) if latest.alerts else 0,
+        "dashboard": str(latest.dashboard) if latest.dashboard else None,
+        "error": latest.error,
     }
 
 

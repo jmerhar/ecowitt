@@ -23,6 +23,7 @@ from ecowitt.collector.admin.calibration import CalibrationMonitor
 from ecowitt.collector.admin.configstore import ConfigStore
 from ecowitt.collector.admin.forecastfeed import ForecastFeed
 from ecowitt.collector.admin.modelfeed import ModelFeed
+from ecowitt.collector.admin.provisioningfeed import ProvisioningFeed
 from ecowitt.collector.config import Settings, get_settings
 from ecowitt.collector.delivery.database import ConfiguredStore
 from ecowitt.collector.delivery.delivery import Delivery
@@ -237,6 +238,8 @@ async def run(settings: Settings | None = None, handler: ReportHandler | None = 
             state=state,
         )
         store.subscribe(lambda _: forecast.wake())
+        provisioning = ProvisioningFeed(lambda: store.document, lookup_client, settings.data_dir)
+        store.subscribe(lambda _: provisioning.wake())
         recompute = WindRecompute(delivery, lambda: _reader(store))
         closers.append(recompute.aclose)
         context = AdminContext(
@@ -254,6 +257,7 @@ async def run(settings: Settings | None = None, handler: ReportHandler | None = 
             recompute=recompute,
             sink=delivery,
             make_reader=lambda: _reader(store),
+            provisioning=provisioning,
         )
         store.subscribe(lambda _: model.wake())
         calibration.on_step = model.wake
@@ -265,6 +269,7 @@ async def run(settings: Settings | None = None, handler: ReportHandler | None = 
             asyncio.create_task(model.run(), name="weather-model"),
             asyncio.create_task(forecast.run(), name="weather-forecast"),
             asyncio.create_task(metadata.run(), name="station-metadata"),
+            asyncio.create_task(provisioning.run(), name="provisioning-files"),
         ]
         if heartbeat is not None:
             background.append(asyncio.create_task(heartbeat.run(), name="heartbeat"))
