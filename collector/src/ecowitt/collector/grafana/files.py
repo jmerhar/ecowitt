@@ -1,4 +1,4 @@
-"""Write the alert rules as Grafana provisioning files, one per rule, into a directory Grafana reads.
+"""Write the alert rules as provisioning files, one per rule, into the directory Grafana reads.
 
 Each rule is its own group, named as its file, so no two files ever claim the same group. A
 rule keeps its uid, so a changed title updates it in place.
