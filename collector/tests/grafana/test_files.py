@@ -230,6 +230,7 @@ def test_the_contact_points_name_the_three_app_webhooks_and_their_token_file() -
         assert receiver["settings"]["url"] == "http://ecowitt:2552/api/notifications"
         assert receiver["settings"]["authorization_credentials"] == "$__file{/run/t}"
         assert "secureSettings" not in receiver
+        assert receiver["disableResolveMessage"] is (cp["name"] in files.NO_RESOLVE_MESSAGE)
 
 
 def test_no_token_value_is_written_into_the_contact_points() -> None:

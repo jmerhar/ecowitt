@@ -48,6 +48,10 @@ CONTACT_POINTS_FILE = PREFIX + "contact-points" + SUFFIX
 #: The app's contact points, one per destination the deployment also routes to, in the same pairs.
 CONTACT_POINTS = ("ecowitt-house-app", "ecowitt-house-quiet-app", "ecowitt-system-app")
 
+#: The contact point whose messages carry no resolve message: its alerts are sent when they fire,
+#: not again when they clear, as the routing for the house's quiet alerts expects.
+NO_RESOLVE_MESSAGE = frozenset({"ecowitt-house-quiet-app"})
+
 
 @dataclass(frozen=True)
 class Written:
@@ -180,6 +184,7 @@ def contact_points_yaml(webhook_url: str, token_file: str) -> str:
                         {
                             "uid": name,
                             "type": "webhook",
+                            "disableResolveMessage": name in NO_RESOLVE_MESSAGE,
                             # The token is a reference, not a value. It sits in settings, not in
                             # secureSettings: Grafana drops a $__file secret kept in secureSettings.
                             "settings": {
@@ -296,6 +301,7 @@ __all__ = [
     "TEMPLATES_FILE",
     "Written",
     "CONTACT_POINTS",
+    "NO_RESOLVE_MESSAGE",
     "CONTACT_POINTS_FILE",
     "atomic",
     "contact_points_yaml",
