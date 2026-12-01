@@ -204,6 +204,8 @@ class TestPush:
         assert done == "Pushed the dashboard and 11 alert rules to the Weather folder."
         steps = [(r.method, r.path) for r in s.requests]
         assert steps == [
+            ("GET", "/api/v1/provisioning/alert-rules"),
+            ("GET", "/api/dashboards/uid/ecowitt-weather"),
             ("GET", "/api/user"),
             ("GET", "/api/datasources"),
             ("GET", "/api/search"),
@@ -211,7 +213,7 @@ class TestPush:
             ("POST", "/api/dashboards/db"),
             ("PUT", "/api/v1/provisioning/folder/new-folder/rule-groups/ecowitt"),
         ]
-        dashboard = json.loads(s.requests[4].body)
+        dashboard = json.loads(s.requests[6].body)
         assert (dashboard["folderUid"], dashboard["overwrite"]) == ("new-folder", True)
         assert dashboard["dashboard"]["id"] is None
         assert dashboard["message"] == "Pushed by Ecowitt Server 9.9"
@@ -221,7 +223,7 @@ class TestPush:
         assert variable["current"] == {"text": "Weather DB", "value": "influx"}
         # Rendered for the units the collector stores.
         assert "temp_f" in json.dumps(dashboard["dashboard"])
-        rules = s.requests[5]
+        rules = s.requests[7]
         assert rules.headers["x-disable-provenance"] == "true"
         group = json.loads(rules.body)
         assert {r["uid"] for r in group["rules"]} == {
@@ -467,3 +469,130 @@ def test_a_grafana_connection_sits_beside_the_stations() -> None:
 def test_a_hand_edited_connection_is_checked_like_the_form() -> None:
     with pytest.raises(ValidationError, match="URL must start with http"):
         ConfigDocument.model_validate({"grafana": {"url": "grafana:3000", "token": "t"}})
+
+
+def provisioned(
+    rule_provenance: str | None, dashboard_provisioned: bool | None
+) -> Callable[[str, str], tuple[int, object]]:
+    """A Grafana whose ecowitt rules and dashboard report the given provenance, or do not exist."""
+    base = grafana_answers()
+
+    def answer(method: str, path: str) -> tuple[int, object]:
+        if path == "/api/v1/provisioning/alert-rules":
+            if rule_provenance is None:
+                return 200, [{"uid": "frank-fee", "provenance": ""}]
+            return 200, [{"uid": "ecowitt-damp", "provenance": rule_provenance}]
+        if path == "/api/dashboards/uid/ecowitt-weather":
+            if dashboard_provisioned is None:
+                return 404, {"message": "Dashboard not found"}
+            return 200, {"meta": {"provisioned": dashboard_provisioned}}
+        return base(method, path)
+
+    return answer
+
+
+class TestProvenance:
+    @pytest.mark.parametrize(
+        ("rule", "dashboard", "expected"),
+        [
+            ("file", True, grafana.Provenance(True, True)),
+            ("", False, grafana.Provenance(False, False)),
+            (None, None, grafana.Provenance(None, None)),
+        ],
+    )
+    async def test_it_reports_where_grafana_holds_the_items(
+        self, rule: str | None, dashboard: bool | None, expected: grafana.Provenance
+    ) -> None:
+        async with serving(stub(provisioned(rule, dashboard))) as s, httpx2.AsyncClient() as client:
+            found = await grafana.provenance(client, {**SAVED, "url": s.url})
+        assert found == expected
+
+    async def test_a_push_of_file_provisioned_rules_is_refused_before_anything_is_sent(
+        self,
+    ) -> None:
+        async with serving(stub(provisioned("file", False))) as s, httpx2.AsyncClient() as client:
+            with pytest.raises(grafana.GrafanaError, match="come from files"):
+                await grafana.push(
+                    client, {**SAVED, "url": s.url}, Units(), "1", grafana.PARTS["rules"]
+                )
+        assert all(r.method == "GET" for r in s.requests)
+
+    async def test_a_dashboard_only_push_is_allowed_while_the_rules_come_from_files(self) -> None:
+        async with serving(stub(provisioned("file", False))) as s, httpx2.AsyncClient() as client:
+            done = await grafana.push(
+                client, {**SAVED, "url": s.url}, Units(), "1", grafana.PARTS["dashboard"]
+            )
+        assert done.startswith("Pushed the dashboard")
+
+    @pytest.mark.parametrize(
+        ("parts", "found", "refusal"),
+        [
+            (frozenset({"rules"}), grafana.Provenance(True, None), True),
+            (frozenset({"dashboard"}), grafana.Provenance(None, True), True),
+            (frozenset({"dashboard"}), grafana.Provenance(True, False), False),
+            (frozenset({"rules"}), grafana.Provenance(False, True), False),
+            (frozenset({"rules", "dashboard"}), grafana.Provenance(None, None), False),
+        ],
+    )
+    def test_refused_by_names_only_the_parts_that_are_file_provisioned(
+        self, parts: frozenset[str], found: grafana.Provenance, refusal: bool
+    ) -> None:
+        assert (grafana.refused_by(parts, found) is not None) is refusal
+
+
+class TestProvisioningPage:
+    def test_saving_the_settings_writes_them_into_the_configuration(self, rig: Rig) -> None:
+        response = rig.post(
+            "/grafana/provisioning",
+            {
+                "alerts_dir": "/alerting",
+                "dashboards_dir": "/dashboards",
+                "folder": "Example",
+                "datasource": "weather",
+                "webhook_url": "http://ecowitt:2552/api/notifications",
+                "token_file": "/etc/grafana/token",
+            },
+        )
+        assert response.status_code == 303
+        saved = rig.store.document.provisioning
+        assert saved is not None
+        assert (saved.alerts_dir, saved.dashboards_dir, saved.folder) == (
+            "/alerting",
+            "/dashboards",
+            "Example",
+        )
+
+    def test_blank_directories_turn_the_files_off(self, rig: Rig) -> None:
+        rig.post("/grafana/provisioning", {"alerts_dir": "/alerting"})
+        rig.post("/grafana/provisioning", {"alerts_dir": "", "dashboards_dir": ""})
+        assert rig.store.document.provisioning is None
+
+    def test_a_new_file_is_served_as_yaml(self, rig: Rig) -> None:
+        response = rig.client.get("/grafana/ecowitt-rules.yaml")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/yaml")
+        assert "folder: Weather" in response.text
+
+    def test_a_file_provisioned_rule_hides_the_push_and_says_why(self, rig: Rig) -> None:
+        async def fake_provenance(*_: object) -> grafana.Provenance:
+            return grafana.Provenance(rules=True, dashboard=False)
+
+        url = "http://127.0.0.1:1"
+        _connected(rig, url)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(grafana, "provenance", fake_provenance)
+            html = rig.client.get("/grafana").text
+        assert "come from files on the station" in html
+        assert 'value="both"' not in html and 'value="rules"' not in html
+        assert 'value="dashboard"' in html
+
+    def test_a_push_of_file_provisioned_rules_is_refused_by_the_server(self, rig: Rig) -> None:
+        async def fake_provenance(*_: object) -> grafana.Provenance:
+            return grafana.Provenance(rules=True, dashboard=None)
+
+        _connected(rig, "http://127.0.0.1:1")
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(grafana, "provenance", fake_provenance)
+            response = rig.post("/grafana/push", {"what": "rules"})
+        assert response.status_code == 400
+        assert "come from files" in response.text

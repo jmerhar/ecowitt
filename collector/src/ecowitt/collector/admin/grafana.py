@@ -18,7 +18,7 @@ from urllib.parse import quote
 import httpx2
 
 from ecowitt.collector.admin import lookups
-from ecowitt.collector.grafana import render
+from ecowitt.collector.grafana import files, render
 from ecowitt.core.store.settings import Setting
 from ecowitt.core.units import Units
 
@@ -111,6 +111,51 @@ PARTS: dict[str, frozenset[str]] = {
 }
 
 
+@dataclass(frozen=True)
+class Provenance:
+    """Whether Grafana holds the station's rules and dashboard from files, which cannot be pushed.
+
+    Each is True when they come from a file, False when they were made through the API, and None
+    when Grafana did not say (no such item yet, or it could not be asked).
+    """
+
+    rules: bool | None
+    dashboard: bool | None
+
+
+#: The dashboard's uid in the file the collector writes, as the push creates it.
+DASHBOARD_UID = "ecowitt-weather"
+
+
+async def provenance(client: httpx2.AsyncClient, saved: Mapping[str, str]) -> Provenance:
+    """Where Grafana holds the station's rules and dashboard from, as far as it will say."""
+    values = values_of(saved)
+    rules: bool | None = None
+    dashboard: bool | None = None
+    try:
+        listed = await _call(client, values, "GET", "/api/v1/provisioning/alert-rules")
+        ours = [r for r in listed if str(r.get("uid", "")).startswith(files.PREFIX)]
+        if ours:
+            rules = any(r.get("provenance") == "file" for r in ours)
+    except GrafanaError:
+        rules = None
+    try:
+        found = await _call(client, values, "GET", f"/api/dashboards/uid/{DASHBOARD_UID}")
+        dashboard = bool(found.get("meta", {}).get("provisioned"))
+    except GrafanaError:
+        dashboard = None
+    return Provenance(rules, dashboard)
+
+
+def refused_by(parts: frozenset[str], found: Provenance) -> str | None:
+    """Why a push of `parts` is refused, given where Grafana holds the items; None to allow it."""
+    if "rules" in parts and found.rules:
+        return "the alert rules come from files on the station; change the files, not Grafana"
+    if "dashboard" in parts and found.dashboard:
+        return "the dashboard comes from a file on the station; change the file, not Grafana"
+    return None
+
+
 async def push(
     client: httpx2.AsyncClient,
     saved: Mapping[str, str],
@@ -124,6 +169,9 @@ async def push(
     reverse.
     """
     values = values_of(saved)
+    refusal = refused_by(parts, await provenance(client, saved))
+    if refusal:
+        raise GrafanaError(refusal)
     source = await check(client, values)
     folder = await _folder(client, values)
     done = []

@@ -234,3 +234,12 @@ def test_no_token_value_is_written_into_the_contact_points() -> None:
     text = files.contact_points_yaml("http://ecowitt:2552/api/notifications", "/run/t")
     assert "authorization_credentials: $__file{/run/t}" in text
     assert "glsa_" not in text and "Bearer " + "x" not in text
+
+
+def test_the_combined_rules_file_holds_every_rule_as_its_file_does() -> None:
+    combined = parse(files.rules_yaml(document(), folder="Example"))
+    per_file = [parse(text)["groups"][0] for text in all_files().values()]
+    assert combined["apiVersion"] == 1
+    assert sorted(combined["groups"], key=lambda g: g["name"]) == sorted(
+        per_file, key=lambda g: g["name"]
+    )

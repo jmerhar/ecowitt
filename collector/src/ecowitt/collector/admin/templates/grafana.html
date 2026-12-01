@@ -23,11 +23,16 @@
     <p>Pushing to <code>{{ connection.url }}</code>: the dashboard and the rules go to the
       <strong>{{ connection.folder }}</strong> folder, and the rules read the data source
       <code>{{ connection.datasource }}</code>.</p>
+    {% if refusal.rules or refusal.dashboard %}
+      <p><strong>Some of this is provisioned from files</strong>: {% if refusal.rules %}the alert rules{% endif %}{% if refusal.rules and refusal.dashboard %} and {% endif %}{% if refusal.dashboard %}the dashboard{% endif %}
+        come from files on the station, so Grafana cannot take a push over them. Change the files
+        and let Grafana load them; the buttons below only push what is not provisioned.</p>
+    {% endif %}
     <form method="post" action="/grafana/push" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" name="what" value="both">Push both</button>
-      <button class="secondary" type="submit" name="what" value="dashboard">Dashboard only</button>
-      <button class="secondary" type="submit" name="what" value="rules">Alert rules only</button>
+      {% if not (refusal.rules or refusal.dashboard) %}<button type="submit" name="what" value="both">Push both</button>{% endif %}
+      {% if not refusal.dashboard %}<button class="secondary" type="submit" name="what" value="dashboard">Dashboard only</button>{% endif %}
+      {% if not refusal.rules %}<button class="secondary" type="submit" name="what" value="rules">Alert rules only</button>{% endif %}
     </form>
     <p class="muted">Each replaces what it sends whole, and leaves the other as it is: pushing the
       dashboard overwrites changes made to it in Grafana, and pushing the rules overwrites the
@@ -102,6 +107,39 @@
       <button type="submit" name="action" value="token">Start recording</button>
     </form>
   {% endif %}
+</section>
+
+<section>
+  <h2>Provisioning files</h2>
+  <p>Write these files where Grafana loads them, and the station keeps them current: the rule
+    files and the notification template and contact points into the alert directory, the dashboard
+    into the dashboard directory. Leave both directories blank to write nothing.</p>
+  {% if provisioning_status.enabled %}
+    <p class="muted">Last run: {{ provisioning_status.rules_written }} rule files written,
+      {{ provisioning_status.deletions_pending }} deletions waiting for Grafana to confirm.
+      {% if provisioning_status.error %}<strong>Error:</strong> {{ provisioning_status.error }}{% endif %}</p>
+  {% endif %}
+  <form method="post" action="/grafana/provisioning">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="fields">
+      <div><label for="prov-alerts">Alert directory (optional)</label>
+        <input id="prov-alerts" name="alerts_dir" value="{{ provisioning_settings.alerts_dir or '' }}" placeholder="e.g. /alerting"></div>
+      <div><label for="prov-dashboards">Dashboard directory (optional)</label>
+        <input id="prov-dashboards" name="dashboards_dir" value="{{ provisioning_settings.dashboards_dir or '' }}" placeholder="e.g. /dashboards"></div>
+      <div><label for="prov-folder">Folder for the rules</label>
+        <input id="prov-folder" name="folder" value="{{ provisioning_settings.folder }}"></div>
+      <div><label for="prov-datasource">Data source uid</label>
+        <input id="prov-datasource" name="datasource" value="{{ provisioning_settings.datasource }}"></div>
+      <div><label for="prov-webhook">Webhook address Grafana uses (optional)</label>
+        <input id="prov-webhook" name="webhook_url" value="{{ provisioning_settings.webhook_url }}"></div>
+      <div><label for="prov-token">Token file Grafana reads (optional)</label>
+        <input id="prov-token" name="token_file" value="{{ provisioning_settings.token_file }}"></div>
+    </div>
+    <button type="submit">Save</button>
+  </form>
+  <div class="copy">
+    {% for name in files %}<a href="/grafana/{{ name }}">Download {{ name }}</a> {% endfor %}
+  </div>
 </section>
 
 <section>

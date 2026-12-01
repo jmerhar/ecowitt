@@ -44,6 +44,7 @@ from ecowitt.collector.admin.stationconfig import (
     ConfigDocument,
     GrafanaEntry,
     NotificationsEntry,
+    ProvisioningEntry,
     Station,
     StationEntry,
     StoreEntry,
@@ -52,7 +53,7 @@ from ecowitt.collector.config import Settings
 from ecowitt.collector.delivery.database import ConfiguredStore
 from ecowitt.collector.delivery.recompute import WindRecompute
 from ecowitt.collector.delivery.spool import Spool
-from ecowitt.collector.grafana import render
+from ecowitt.collector.grafana import files, render
 from ecowitt.collector.http import BodyTooLarge, read_capped_body
 from ecowitt.collector.ingest.handler import Sink, StationHandler
 from ecowitt.collector.ingest.pending import PendingStations
@@ -490,19 +491,28 @@ def build_app(context: AdminContext) -> FastAPI:
 
     @app.get("/grafana")
     async def grafana_page(request: Request) -> Response:
-        return _render(request, context, "grafana.html", _grafana_view(context))
+        found = await _grafana_provenance(context)
+        return _render(request, context, "grafana.html", _grafana_view(context, provenance=found))
 
     @app.get("/grafana/{name}")
     async def grafana_file(name: str) -> Response:
         """One of the Grafana page's files, to download."""
-        files = _grafana_files(context)
-        if name not in files:
+        available = _grafana_files(context)
+        if name not in available:
             return PlainTextResponse("No such file.", status_code=404)
+        media_type, text = available[name]
         return Response(
-            render.dumps(files[name]),
-            media_type="application/json",
+            text,
+            media_type=media_type,
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
+
+    @app.post("/grafana/provisioning")
+    async def save_provisioning(request: Request) -> Response:
+        form = await _form(request, context)
+        if isinstance(form, Response):
+            return form
+        return _save_provisioning(request, context, form)
 
     @app.post("/grafana/connection")
     async def save_grafana(request: Request) -> Response:
@@ -664,16 +674,53 @@ def _grafana_status(context: AdminContext) -> dict[str, object]:
     }
 
 
-def _grafana_files(context: AdminContext) -> dict[str, dict[str, Any]]:
-    """The Grafana page's files, by download name, for the stored units and data source."""
+def _grafana_files(context: AdminContext) -> dict[str, tuple[str, str]]:
+    """The Grafana page's files, by download name: the media type and text of each, for the
+    stored units and data source."""
     units = context.document.units
     entry = context.document.grafana
     datasource = (entry.datasource_uid if entry else None) or grafana.FILE_DATASOURCE
+    provisioning_entry = context.document.provisioning or ProvisioningEntry()
+    document = grafana.provisioning(units, datasource)
     return {
-        "weather.json": render.dashboard(units),
-        "alerts.json": grafana.provisioning(units, datasource),
-        "rule-group.json": grafana.rule_group(units, datasource),
+        "weather.json": ("application/json", render.dumps(render.dashboard(units))),
+        "alerts.json": ("application/json", render.dumps(document)),
+        "rule-group.json": (
+            "application/json",
+            render.dumps(grafana.rule_group(units, datasource)),
+        ),
+        "ecowitt-rules.yaml": (
+            "application/yaml",
+            files.rules_yaml(document, folder=provisioning_entry.folder),
+        ),
+        "ecowitt-contact-points.yaml": (
+            "application/yaml",
+            files.contact_points_yaml(
+                provisioning_entry.webhook_url, provisioning_entry.token_file
+            ),
+        ),
+        "ecowitt-templates.yaml": ("application/yaml", files.templates_yaml()),
     }
+
+
+async def _grafana_provenance(context: AdminContext) -> grafana.Provenance | None:
+    """Where Grafana holds the station's items, when a connection is saved and Grafana answers."""
+    entry = context.document.grafana
+    if entry is None:
+        return None
+    saved = {
+        "url": entry.url,
+        "token": entry.token,
+        "datasource": entry.datasource,
+        "folder": entry.folder,
+    }
+    try:
+        if context.http is not None:
+            return await grafana.provenance(context.http, saved)
+        async with httpx2.AsyncClient() as client:
+            return await grafana.provenance(client, saved)
+    except grafana.GrafanaError:
+        return None
 
 
 def _grafana_view(
@@ -683,17 +730,28 @@ def _grafana_view(
     error: str | None = None,
     draft: dict[str, str] | None = None,
     token: str | None = None,
+    provenance: grafana.Provenance | None = None,
 ) -> dict[str, object]:
     """What the Grafana page shows: the files, the connection they are pushed through, and
     whether notifications are recorded -- with the token, just after it is made."""
     units = context.document.units
-    files = _grafana_files(context)
+    files_ = _grafana_files(context)
     kinds = (Kind.TEMPERATURE, Kind.PRESSURE, Kind.RAIN, Kind.SPEED)
+    feed = context.provisioning
     return {
         "units": ", ".join(SYMBOLS[from_canonical(k, 0.0, units)[1]] for k in kinds),
-        "dashboard": render.dumps(files["weather.json"]),
-        "provisioning": render.dumps(files["alerts.json"]),
-        "group": files["rule-group.json"]["title"],
+        "dashboard": files_["weather.json"][1],
+        "provisioning": files_["alerts.json"][1],
+        "files": [name for name in files_ if name not in ("alerts.json", "rule-group.json")],
+        "group": grafana.rule_group(units)["title"],
+        "provisioning_settings": context.document.provisioning or ProvisioningEntry(),
+        "provisioning_status": _provisioning_status(context),
+        "provenance": provenance,
+        "refusal": {
+            "rules": provenance is not None and provenance.rules is True,
+            "dashboard": provenance is not None and provenance.dashboard is True,
+        },
+        "feed": feed is not None,
         "settings": grafana.SETTINGS,
         "connection": _grafana_status(context),
         "draft": draft,
@@ -804,6 +862,39 @@ def _notifications_action(
         return _grafana_error(request, context, f"Could not save the configuration: {exc.strerror}")
     logger.info("configuration changed: made a new token for recording notifications")
     return _render(request, context, "grafana.html", _grafana_view(context, token=token))
+
+
+#: The provisioning settings the Grafana page's form takes, by field name.
+PROVISIONING_FIELDS = (
+    "alerts_dir",
+    "dashboards_dir",
+    "folder",
+    "datasource",
+    "webhook_url",
+    "token_file",
+)
+
+
+def _save_provisioning(request: Request, context: AdminContext, form: dict[str, str]) -> Response:
+    """Save the provisioning settings; a form with every field blank turns the files off."""
+    values = {name: form.get(name, "").strip() for name in PROVISIONING_FIELDS}
+    if not any(values[name] for name in ("alerts_dir", "dashboards_dir")):
+        entry = None
+    else:
+        defaults = ProvisioningEntry().model_dump()
+        entry = ProvisioningEntry(
+            alerts_dir=values["alerts_dir"] or None,
+            dashboards_dir=values["dashboards_dir"] or None,
+            **{name: values[name] or defaults[name] for name in PROVISIONING_FIELDS[2:]},
+        )
+    document = context.document.model_copy(update={"provisioning": entry})
+    return _save(
+        request,
+        context,
+        document,
+        "Provisioning settings saved." if entry else "Provisioning files turned off.",
+        page="/grafana",
+    )
 
 
 async def _grafana_connection_action(

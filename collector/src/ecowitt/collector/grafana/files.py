@@ -78,20 +78,22 @@ class State:
         return json.dumps({"rules": self.rules, "deleting": self.deleting}, indent=2) + "\n"
 
 
-def rule_files(document: Mapping[str, Any], folder: str = DEFAULT_FOLDER) -> dict[str, str]:
-    """Each rule of a provisioning document as its own file: file name by text.
+def one_rule_groups(
+    document: Mapping[str, Any], folder: str = DEFAULT_FOLDER
+) -> dict[str, dict[str, Any]]:
+    """Each rule of a provisioning document as its own one-group document, by its uid.
 
     `document` is a provisioning document as the alert renderer returns it, with every rule's
-    uid carrying the `ecowitt-` prefix. The file is named after the uid, and its one group takes
-    the same name, so the file and the group it defines always match.
+    uid carrying the `ecowitt-` prefix. Each uid's group takes the uid as its name and `folder`
+    as its folder, so a rule and the group it is in always share their name.
     """
-    files: dict[str, str] = {}
+    documents: dict[str, dict[str, Any]] = {}
     for group in document["groups"]:
         for rule in group["rules"]:
             uid = rule["uid"]
             if not uid.startswith(PREFIX):
                 raise ValueError(f"rule uid {uid!r} lacks the {PREFIX!r} prefix")
-            single = {
+            documents[uid] = {
                 "apiVersion": document["apiVersion"],
                 "groups": [
                     {
@@ -103,8 +105,20 @@ def rule_files(document: Mapping[str, Any], folder: str = DEFAULT_FOLDER) -> dic
                     }
                 ],
             }
-            files[uid + SUFFIX] = _yaml(single)
-    return files
+    return documents
+
+
+def rule_files(document: Mapping[str, Any], folder: str = DEFAULT_FOLDER) -> dict[str, str]:
+    """Each rule as its own file: file name by YAML text, as `sync` writes them."""
+    return {
+        uid + SUFFIX: _yaml(single) for uid, single in one_rule_groups(document, folder).items()
+    }
+
+
+def rules_yaml(document: Mapping[str, Any], folder: str = DEFAULT_FOLDER) -> str:
+    """Every rule in one provisioning file, for loading by hand rather than from the directory."""
+    groups = [single["groups"][0] for single in one_rule_groups(document, folder).values()]
+    return _yaml({"apiVersion": document["apiVersion"], "groups": groups})
 
 
 def templates_yaml() -> str:
@@ -255,7 +269,9 @@ __all__ = [
     "contact_points_yaml",
     "deletion",
     "pending",
+    "one_rule_groups",
     "rule_files",
+    "rules_yaml",
     "sync",
     "templates_yaml",
 ]
