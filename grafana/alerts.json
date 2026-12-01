@@ -376,7 +376,7 @@
             "summary": "{{ $labels.room }} is still at {{ printf \"%.0f\" $values.A.Value }}% humidity 40 minutes after a shower: open its window or turn on the extractor.",
             "headline": "These rooms are still damp 40 minutes after a shower: open their windows or turn on the extractor.",
             "item": "{{ $labels.room }}: {{ printf \"%.0f\" $values.A.Value }}%, {{ printf \"%.0f\" $values.C.Value }} points above before the shower",
-            "description": "A room whose humidity rose 10 points or more within 10 minutes -- a shower -- and 40 to 90 minutes later is still at 70% or more and 5 points or more above where it started; a room aired or extracted after a shower is back near its level by then. Held for 30 minutes so one shower sends one message. A room that has not dropped below 65% in the last 6 hours is left to Damp room, so the two never fire together."
+            "description": "A room whose humidity rose 10 points or more within 10 minutes -- a shower -- and 40 to 90 minutes later is still at 70% or more and 5 points or more above where it started; a room aired or extracted after a shower is back near its level by then. A room that has not dropped below 65% in the last 6 hours is left to Damp room, so the two never fire together."
           },
           "labels": {
             "app": "ecowitt",
