@@ -81,7 +81,9 @@ def publish(
     alerts: files.Written | None = None
     dashboard: Path | None = None
     errors: list[str] = []
-    if entry.alerts_dir:
+    if entry.alerts_dir and not entry.datasource:
+        errors.append("alert rule files: set the data source uid first")
+    elif entry.alerts_dir:
         try:
             directory = Path(entry.alerts_dir)
             files.atomic(directory / files.TEMPLATES_FILE, files.templates_yaml())
@@ -98,7 +100,9 @@ def publish(
             )
         except (OSError, ValueError) as exc:
             errors.append(f"alert rule files: {exc}")
-    if entry.dashboards_dir:
+    if entry.dashboards_dir and not entry.datasource:
+        errors.append("dashboard file: set the data source uid first")
+    elif entry.dashboards_dir:
         try:
             dashboard = Path(entry.dashboards_dir) / DASHBOARD_FILE
             files.atomic(dashboard, render.dumps(_dashboard(units, entry.datasource)))

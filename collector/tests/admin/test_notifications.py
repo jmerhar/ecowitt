@@ -78,10 +78,10 @@ class TestRow:
     def test_the_contact_points_name_loses_grafanas_escaping(self) -> None:
         """Grafana names a contact point in its payload with regular-expression characters
         escaped."""
-        payload = DAMP | {"receiver": r"Ecowitt house \(no resolve message\)"}
+        payload = DAMP | {"receiver": r"Example house \(quiet\)"}
 
         assert dict(notifications.row(payload, 0).tags)["receiver"] == (
-            "Ecowitt house (no resolve message)"
+            "Example house (quiet)"
         )
 
     def test_values_that_are_not_text_are_left_out(self) -> None:

@@ -14,7 +14,12 @@ import pytest
 from pydantic import ValidationError
 
 from ecowitt.collector.admin import grafana
-from ecowitt.collector.admin.stationconfig import ConfigDocument, GrafanaEntry, StationEntry
+from ecowitt.collector.admin.stationconfig import (
+    ConfigDocument,
+    GrafanaEntry,
+    ProvisioningEntry,
+    StationEntry,
+)
 from ecowitt.core.testing import Received, StubInflux, serving
 from ecowitt.core.units import Units
 
@@ -639,3 +644,59 @@ class TestProvenanceFailsClosed:
     def test_a_missing_dashboard_is_known_not_unknown(self) -> None:
         found = grafana.Provenance(rules=None, dashboard=None)
         assert grafana.refused_by(frozenset({"dashboard"}), found) is None
+
+
+class TestPushAlongsideFiles:
+    def test_a_rules_push_is_refused_while_the_alert_directory_is_set(self, rig: Rig) -> None:
+        _connected(rig, "http://127.0.0.1:1")
+        rig.store.replace(
+            ConfigDocument(
+                grafana=rig.store.document.grafana,
+                provisioning=ProvisioningEntry(datasource="u", alerts_dir="/alerting"),
+            )
+        )
+        response = rig.post("/grafana/push", {"what": "rules"})
+        assert response.status_code == 400
+        assert "written to files on the station" in response.text
+
+    def test_a_dashboard_push_is_refused_while_the_dashboard_directory_is_set(
+        self, rig: Rig
+    ) -> None:
+        _connected(rig, "http://127.0.0.1:1")
+        rig.store.replace(
+            ConfigDocument(
+                grafana=rig.store.document.grafana,
+                provisioning=ProvisioningEntry(datasource="u", dashboards_dir="/dashboards"),
+            )
+        )
+        response = rig.post("/grafana/push", {"what": "dashboard"})
+        assert response.status_code == 400
+        assert "written to a file on the station" in response.text
+
+
+class TestProvenanceUnexpectedErrors:
+    async def test_an_unexpected_error_is_not_mistaken_for_unknown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def broken(*_: object, **__: object) -> object:
+            raise RuntimeError("programming error")
+
+        monkeypatch.setattr(grafana, "_call", broken)
+        async with httpx2.AsyncClient() as client:
+            with pytest.raises(RuntimeError, match="programming error"):
+                await grafana.provenance(client, SAVED)
+
+
+class TestDashboardProvenanceUnexpectedErrors:
+    async def test_an_unexpected_error_on_the_dashboard_is_not_mistaken_for_unknown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def answer(_client: object, _values: object, _method: str, path: str) -> object:
+            if path.startswith("/api/dashboards"):
+                raise RuntimeError("programming error")
+            return []
+
+        monkeypatch.setattr(grafana, "_call", answer)
+        async with httpx2.AsyncClient() as client:
+            with pytest.raises(RuntimeError, match="programming error"):
+                await grafana.provenance(client, SAVED)

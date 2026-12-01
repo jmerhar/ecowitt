@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
 
 import pytest
@@ -272,22 +273,32 @@ def test_a_crash_at_any_write_never_leaves_a_rule_beside_its_deletion(
     for item in sequence:
         name, _, flag = item.partition(":")
         steps.append((options[name], {uid} if flag == "confirmed" else set()))
-    real = files.atomic
+    real_atomic = files.atomic
+    real_unlink = Path.unlink
     calls = {"n": 0}
 
-    def crashing(path: Path, text: str) -> None:
+    def tick() -> None:
         calls["n"] += 1
         if calls["n"] == crash_at:
             raise OSError("interrupted")
-        real(path, text)
 
-    monkeypatch.setattr(files, "atomic", crashing)
+    def crashing_atomic(path: Path, text: str) -> None:
+        tick()
+        real_atomic(path, text)
+
+    def crashing_unlink(self: Path, missing_ok: bool = False) -> None:
+        tick()
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(files, "atomic", crashing_atomic)
+    monkeypatch.setattr(Path, "unlink", crashing_unlink)
     for wanted, confirmed in steps:
         with contextlib.suppress(OSError):
             files.sync(tmp_path, wanted, state, confirmed)
         assert_never_both(tmp_path)
 
-    monkeypatch.setattr(files, "atomic", real)
+    monkeypatch.setattr(files, "atomic", real_atomic)
+    monkeypatch.setattr(Path, "unlink", real_unlink)
     files.sync(tmp_path, written, state, {uid})
     assert_never_both(tmp_path)
     assert (tmp_path / gone).exists() and not (
@@ -325,3 +336,46 @@ def test_files_are_readable_by_other_accounts(tmp_path: Path) -> None:
     files.sync(tmp_path, all_files(), tmp_path / "state.json", set())
     for path in tmp_path.glob("ecowitt-*.yaml"):
         assert path.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_lost_state_is_rebuilt_with_its_rules_and_pending_deletions(tmp_path: Path) -> None:
+    """Rule files and deletion files left on disk are read back as the rules and the pending
+    deletions, so a lost state file does not forget either."""
+    state = tmp_path / "state.json"
+    written = all_files()
+    files.sync(tmp_path, written, state, set())
+    gone = next(iter(written))
+    uid = uid_of(gone)
+    files.sync(tmp_path, {k: v for k, v in written.items() if k != gone}, state, set())
+    state.unlink()
+    rebuilt = files.State.load(state, tmp_path)
+    assert rebuilt.deleting == [uid]
+    kept = next(u for u in (uid_of(n) for n in written) if u != uid)
+    assert kept in rebuilt.rules
+    assert "ecowitt-templates" not in rebuilt.rules
+
+
+def test_a_failed_atomic_write_removes_its_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_replace(_src: str, _dst: Path) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(files.os, "replace", broken_replace)
+    with pytest.raises(OSError, match="disk full"):
+        files.atomic(tmp_path / "ecowitt-x.yaml", "text")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_uid_recorded_as_both_a_rule_and_pending_is_listed_once(tmp_path: Path) -> None:
+    """A state holding a uid as both a rule and a pending deletion, which no run writes, must
+    still end with one deletion for it."""
+    state = tmp_path / "state.json"
+    written = all_files()
+    gone = next(iter(written))
+    uid = uid_of(gone)
+    (tmp_path / gone).write_text("x", encoding="utf-8")
+    state.write_text(json.dumps({"rules": {uid: gone}, "deleting": [uid]}), encoding="utf-8")
+    result = files.sync(tmp_path, {k: v for k, v in written.items() if k != gone}, state, set())
+    assert result.deletions == ("ecowitt-delete-" + uid + ".yaml",)
+    assert files.State.load(state, tmp_path).deleting == [uid]

@@ -34,7 +34,9 @@ async def test_no_target_writes_nothing(tmp_path: Path) -> None:
 
 async def test_a_configured_directory_is_written(tmp_path: Path) -> None:
     alerts = tmp_path / "alerts"
-    document = ConfigDocument(provisioning=ProvisioningEntry(alerts_dir=str(alerts)))
+    document = ConfigDocument(
+        provisioning=ProvisioningEntry(datasource="test-uid", alerts_dir=str(alerts))
+    )
     async with httpx2.AsyncClient() as client:
         f = feed(document, client, tmp_path / "state")
         written = await f.refresh()
@@ -46,7 +48,9 @@ async def test_a_configured_directory_is_written(tmp_path: Path) -> None:
 async def test_a_pending_deletion_is_removed_once_grafana_answers_404(tmp_path: Path) -> None:
     alerts = tmp_path / "alerts"
     state = tmp_path / "state"
-    document = ConfigDocument(provisioning=ProvisioningEntry(alerts_dir=str(alerts)))
+    document = ConfigDocument(
+        provisioning=ProvisioningEntry(datasource="test-uid", alerts_dir=str(alerts))
+    )
     async with httpx2.AsyncClient() as client:
         f = feed(document, client, state)
         await f.refresh()
@@ -65,7 +69,7 @@ async def test_a_pending_deletion_is_removed_once_grafana_answers_404(tmp_path: 
 
     async with serving(StubInflux("http://127.0.0.1", respond=respond)) as stub:
         document = ConfigDocument(
-            provisioning=ProvisioningEntry(alerts_dir=str(alerts)),
+            provisioning=ProvisioningEntry(datasource="test-uid", alerts_dir=str(alerts)),
             grafana=GrafanaEntry(url=stub.url, token="glsa_test_token_0123456789"),
         )
         async with httpx2.AsyncClient() as client:
@@ -76,7 +80,9 @@ async def test_a_pending_deletion_is_removed_once_grafana_answers_404(tmp_path: 
 async def test_a_wake_runs_the_feed_again(tmp_path: Path) -> None:
     alerts = tmp_path / "alerts"
     runs: list[int] = []
-    document = ConfigDocument(provisioning=ProvisioningEntry(alerts_dir=str(alerts)))
+    document = ConfigDocument(
+        provisioning=ProvisioningEntry(datasource="test-uid", alerts_dir=str(alerts))
+    )
 
     def counted() -> ConfigDocument:
         runs.append(1)
@@ -104,7 +110,9 @@ async def test_the_status_reports_what_the_last_run_wrote(tmp_path: Path) -> Non
     from ecowitt.collector.admin import app
 
     alerts = tmp_path / "alerts"
-    document = ConfigDocument(provisioning=ProvisioningEntry(alerts_dir=str(alerts)))
+    document = ConfigDocument(
+        provisioning=ProvisioningEntry(datasource="test-uid", alerts_dir=str(alerts))
+    )
     async with httpx2.AsyncClient() as client:
         f = feed(document, client, tmp_path / "state")
         await f.refresh()
@@ -115,3 +123,13 @@ async def test_the_status_reports_what_the_last_run_wrote(tmp_path: Path) -> Non
     assert app._provisioning_status(app.AdminContext(settings=None, state=None)) == {
         "enabled": False
     }  # type: ignore[arg-type]
+
+
+async def test_a_run_that_raises_is_reported_and_returns_zero(tmp_path: Path) -> None:
+    def broken() -> ConfigDocument:
+        raise RuntimeError("configuration unreadable")
+
+    async with httpx2.AsyncClient() as client:
+        f = provisioningfeed.ProvisioningFeed(broken, client, tmp_path / "state")
+        assert await f.refresh() == 0
+    assert f.latest is not None and "configuration unreadable" in (f.latest.error or "")

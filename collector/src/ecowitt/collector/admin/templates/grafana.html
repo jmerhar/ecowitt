@@ -158,9 +158,10 @@
   <h2>Alert rules</h2>
   <p>Grafana cannot take alert rules pasted into its pages. Push them from above, or load them one
     of two ways:</p>
-  <h3 class="sub">As a provisioning file</h3>
-  <p class="muted">For a Grafana you run: save this in its <code>provisioning/alerting/</code>
-    directory and restart it. Rules loaded this way can be changed only in the file.</p>
+  <h3 class="sub">As one provisioning file</h3>
+  <p class="muted">All the rules in one file, for loading by hand into a Grafana that does not read
+    the station's directory. It repeats the per-rule files above, so load one or the other, never
+    both into the same directory.</p>
   <textarea id="alerts-json" class="json" readonly aria-label="Alert rules provisioning file">{{ provisioning }}</textarea>
   <div class="copy">
     <button type="button" class="secondary" data-copy="alerts-json" data-status="alerts-status">Copy</button>

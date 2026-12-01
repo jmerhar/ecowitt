@@ -11,6 +11,11 @@ rules to be imported again. Either is listed under *Upgrading*.
 ### Fixed
 
 - The app's quiet contact point does not send resolve messages, as the house's quiet route expects.
+- A rule is recorded before its file is written, so an interrupted write is still deleted when the
+  rule goes.
+- The provisioning files need the data source's uid. No default is assumed, and no file is written
+  until it is set.
+- A push is refused while the station writes the rules or the dashboard to files.
 
 ## 3.7.1 — 2026-12-01
 

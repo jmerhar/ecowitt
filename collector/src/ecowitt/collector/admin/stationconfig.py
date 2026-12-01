@@ -173,8 +173,9 @@ class ProvisioningEntry(BaseModel):
     dashboards_dir: str | None = None
     #: The top-level folder the rules are provisioned into.
     folder: str = "Weather"
-    #: The InfluxDB data source's uid, as the rules read it.
-    datasource: str = grafana.FILE_DATASOURCE
+    #: The InfluxDB data source's uid, as Grafana gives it (not its name). The rule files read it;
+    #: none are written until it is set.
+    datasource: str = ""
     #: Where Grafana reaches this server's notification recording.
     webhook_url: str = "http://ecowitt:2552/api/notifications"
     #: The file Grafana reads the recording token from, through `$__file{...}`.
@@ -197,7 +198,7 @@ class ProvisioningEntry(BaseModel):
             raise ValueError("webhook_url must be an http or https address")
         if not re.fullmatch(r"[A-Za-z0-9._ -]+", self.folder):
             raise ValueError("folder may hold letters, digits and . _ - and spaces")
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", self.datasource):
+        if self.datasource and not re.fullmatch(r"[A-Za-z0-9._-]+", self.datasource):
             raise ValueError("datasource may hold letters, digits and . _ -")
         return self
 

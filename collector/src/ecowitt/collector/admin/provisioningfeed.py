@@ -51,12 +51,12 @@ class ProvisioningFeed:
 
     async def refresh(self) -> int:
         """Publish once; returns how many files were written, and does nothing without a target."""
-        document = self._document()
-        entry = document.provisioning
-        if entry is None or not (entry.alerts_dir or entry.dashboards_dir):
-            self.latest = None
-            return 0
         try:
+            document = self._document()
+            entry = document.provisioning
+            if entry is None or not (entry.alerts_dir or entry.dashboards_dir):
+                self.latest = None
+                return 0
             alerts = Path(entry.alerts_dir) if entry.alerts_dir else self._state_dir
             pending = files.pending(self._state_dir / publish.RECORD_FILE, alerts)
             connection = document.grafana

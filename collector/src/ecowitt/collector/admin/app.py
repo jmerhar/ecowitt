@@ -546,6 +546,15 @@ def build_app(context: AdminContext) -> FastAPI:
         parts = grafana.PARTS.get(form.get("what", "both"))
         if parts is None:
             return _grafana_error(request, context, "Choose what to push.")
+        written = context.document.provisioning
+        if written is not None and "rules" in parts and written.alerts_dir:
+            return _grafana_error(
+                request, context, "The alert rules are written to files on the station; push none."
+            )
+        if written is not None and "dashboard" in parts and written.dashboards_dir:
+            return _grafana_error(
+                request, context, "The dashboard is written to a file on the station; push none."
+            )
         found = await _grafana_provenance(context)
         if found is not None:
             context.last_provenance = found
@@ -689,8 +698,12 @@ def _grafana_files(context: AdminContext) -> dict[str, tuple[str, str]]:
     stored units and data source."""
     units = context.document.units
     entry = context.document.grafana
-    datasource = (entry.datasource_uid if entry else None) or grafana.FILE_DATASOURCE
     provisioning_entry = context.document.provisioning or ProvisioningEntry()
+    datasource = (
+        provisioning_entry.datasource
+        or (entry.datasource_uid if entry else None)
+        or grafana.FILE_DATASOURCE
+    )
     document = grafana.provisioning(units, datasource)
     return {
         "weather.json": ("application/json", render.dumps(render.dashboard(units))),

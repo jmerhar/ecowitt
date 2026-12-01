@@ -84,7 +84,7 @@ def row(payload: Any, timestamp: int) -> Row:
 
 def _unquoted(name: str) -> str:
     """A contact point's name as Grafana names it in a payload, without the backslashes it
-    escapes regular-expression characters with: `Ecowitt house \\(no resolve message\\)`."""
+    escapes regular-expression characters with: `Example house \\(quiet\\)`."""
     return re.sub(r"\\(.)", r"\1", name)
 
 

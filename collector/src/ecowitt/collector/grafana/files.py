@@ -230,7 +230,8 @@ def sync(
        recorded as being deleted.
     2. Each uid being deleted has its deletion file in place, unless `confirmed_gone` lists it, in
        which case the file is removed and the uid forgotten.
-    3. Each rule whose uid is not being deleted is written.
+    3. Each rule whose uid is not being deleted is recorded, then written. The record comes first,
+       so a rule file a crash left behind is always one the state knows of and will delete.
     """
     state = State.load(state_path, directory)
     wanted = {name[: -len(SUFFIX)]: name for name in files}
@@ -260,9 +261,9 @@ def sync(
     for uid, name in wanted.items():
         if uid in state.deleting:
             continue
-        atomic(directory / name, files[name])
         state.rules[uid] = name
         atomic(state_path, state.text())
+        atomic(directory / name, files[name])
         written.append(name)
 
     deletions = tuple(sorted(deletion(uid)[0] for uid in state.deleting))
