@@ -79,7 +79,7 @@
           "for": "30m",
           "keepFiringFor": "30m",
           "annotations": {
-            "summary": "The outside air is drier than the house: airing now would bring the rooms from a median of {{ printf \"%.0f\" $values.B.Value }}% to {{ printf \"%.0f\" $values.D.Value }}% humidity.",
+            "summary": "The outside air is drier than the house: airing now would bring the rooms{{ if ne (printf \"%v\" $values.B.Value) \"<nil>\" }} from a median of {{ printf \"%.0f%%\" $values.B.Value }}{{ if ne (printf \"%v\" $values.D.Value) \"<nil>\" }} to {{ printf \"%.0f%%\" $values.D.Value }}{{ end }} humidity{{ else }} to a lower humidity{{ end }}.",
             "description": "The rooms at a median of 65% humidity or more, with airing set to bring them 5 points or more lower (less is within the sensors' error), while the windows do not already look open, for 30 minutes."
           },
           "labels": {
@@ -178,7 +178,7 @@
           "for": "10m",
           "keepFiringFor": "30m",
           "annotations": {
-            "summary": "The windows look open and the air coming in is getting damper: the rooms are at {{ printf \"%.0f\" $values.B.Value }}% humidity and following it up. Close the windows.",
+            "summary": "The windows look open and the air coming in is getting damper{{ if ne (printf \"%v\" $values.B.Value) \"<nil>\" }}: the rooms are at {{ printf \"%.0f\" $values.B.Value }}% humidity and following it up{{ end }}. Close the windows.",
             "description": "The house has read as aired (its rooms sharing the outdoor air) for most of 40 minutes, while the outdoor dew point has risen 0.7 °C or more in an hour or the rooms have climbed 4 points or more above their lowest in 2 hours, for 10 minutes. Airing longer only lets the house follow the outside air up."
           },
           "labels": {
@@ -303,10 +303,10 @@
           "for": "0s",
           "keepFiringFor": "0s",
           "annotations": {
-            "summary": "{{ $labels.room }} has stayed at 70% humidity or more for 6 hours (lowest {{ printf \"%.0f\" $values.A.Value }}%), where mould grows: {{ if eq $values.F.Value 1.0 }}airing would bring it down to {{ printf \"%.0f%%\" $values.D.Value }}{{ else if eq $values.E.Value 1.0 }}airing would only bring it down to {{ printf \"%.0f\" $values.D.Value }}%, so heat or dehumidify it as well{{ else }}airing would not dry it, so heat or dehumidify it{{ end }}.",
+            "summary": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }} has stayed at 70% humidity or more for 6 hours{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }} (lowest {{ printf \"%.0f\" $values.A.Value }}%){{ end }}, where mould grows{{ if ne (printf \"%v\" $values.F.Value) \"<nil>\" }}: {{ if eq $values.F.Value 1.0 }}airing would bring it down to {{ if ne (printf \"%v\" $values.D.Value) \"<nil>\" }}{{ printf \"%.0f%%\" $values.D.Value }}{{ end }}{{ else if eq $values.E.Value 1.0 }}airing would only bring it down to {{ if ne (printf \"%v\" $values.D.Value) \"<nil>\" }}{{ printf \"%.0f%%\" $values.D.Value }}{{ end }}, so heat or dehumidify it as well{{ else }}airing would not dry it, so heat or dehumidify it{{ end }}{{ end }}.",
             "headline": "These rooms have stayed at 70% humidity or more for 6 hours, where mould grows.",
-            "group": "{{ if eq $values.F.Value 1.0 }}Airing would dry these rooms:{{ else if eq $values.E.Value 1.0 }}Airing would not dry these rooms enough, so heat or dehumidify them as well:{{ else }}Airing would not dry these rooms, so heat or dehumidify them:{{ end }}",
-            "item": "{{ $labels.room }} (lowest {{ printf \"%.0f%%\" $values.A.Value }}{{ if eq $values.E.Value 1.0 }}, {{ printf \"%.0f\" $values.D.Value }}% after airing{{ end }})",
+            "group": "{{ if ne (printf \"%v\" $values.F.Value) \"<nil>\" }}{{ if eq $values.F.Value 1.0 }}Airing would dry these rooms:{{ else if eq $values.E.Value 1.0 }}Airing would not dry these rooms enough, so heat or dehumidify them as well:{{ else }}Airing would not dry these rooms, so heat or dehumidify them:{{ end }}{{ else }}These rooms:{{ end }}",
+            "item": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }} (lowest {{ printf \"%.0f%%\" $values.A.Value }}{{ if ne (printf \"%v\" $values.E.Value) \"<nil>\" }}{{ if eq $values.E.Value 1.0 }}, {{ if ne (printf \"%v\" $values.D.Value) \"<nil>\" }}{{ printf \"%.0f\" $values.D.Value }}% after airing{{ end }}{{ end }}{{ end }}){{ end }}",
             "description": "A room whose humidity has not dropped below 70% in the last 6 hours; it counts as dry again once it drops below 65%. Airing is advised when it would bring the room 5 points or more lower (less is within the sensors' error), and heating or a dehumidifier as well when it would leave the room at 65% or more."
           },
           "labels": {
@@ -373,9 +373,9 @@
           "for": "0s",
           "keepFiringFor": "30m",
           "annotations": {
-            "summary": "{{ $labels.room }} is still at {{ printf \"%.0f\" $values.A.Value }}% humidity 40 minutes after a shower: open its window or turn on the extractor.",
+            "summary": "{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }} is still at {{ printf \"%.0f\" $values.A.Value }}% humidity 40 minutes after a shower: open its window or turn on the extractor.{{ else }}A room is still damp 40 minutes after a shower: open its window or turn on the extractor.{{ end }}",
             "headline": "These rooms are still damp 40 minutes after a shower: open their windows or turn on the extractor.",
-            "item": "{{ $labels.room }}: {{ printf \"%.0f\" $values.A.Value }}%, {{ printf \"%.0f\" $values.C.Value }} points above before the shower",
+            "item": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}: {{ printf \"%.0f%%\" $values.A.Value }}{{ if ne (printf \"%v\" $values.C.Value) \"<nil>\" }}, {{ printf \"%.0f\" $values.C.Value }} points above before the shower{{ end }}{{ end }}",
             "description": "A room whose humidity rose 10 points or more within 10 minutes -- a shower -- and 40 to 90 minutes later is still at 70% or more and 5 points or more above where it started; a room aired or extracted after a shower is back near its level by then. A room that has not dropped below 65% in the last 6 hours is left to Damp room, so the two never fire together."
           },
           "labels": {
@@ -441,12 +441,12 @@
           "for": "0s",
           "keepFiringFor": "0s",
           "annotations": {
-            "summary": "{{ $labels.room }} has not updated for {{ humanizeDuration $values.A.Value }}: its battery or radio has probably failed.",
+            "summary": "{{ with $labels.room }}{{ . }}{{ else }}A sensor{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }} has not updated for {{ humanizeDuration $values.A.Value }}{{ else }} has stopped updating{{ end }}: its battery or radio has probably failed.",
             "headline": "These sensors have stopped updating: a battery or radio has probably failed.",
-            "item": "{{ $labels.room }}, for {{ humanizeDuration $values.A.Value }}",
+            "item": "{{ with $labels.room }}{{ . }}{{ else }}A sensor{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}, for {{ humanizeDuration $values.A.Value }}{{ end }}",
             "description": "A room or outdoor sensor whose temperature and humidity have been missing from the station's reports for 15 minutes, or whose readings have not changed for 12 hours. A console that loses a sensor either stops sending its readings or repeats its last ones; a closed room can hold its readings for six or seven hours, a lost sensor for good. Measured against the station's last report rather than the clock, so a station that stops uploading altogether does not flag every sensor; a sensor silent for more than 7 days drops out.",
             "resolved_title": "Sensors updating again",
-            "resolved": "{{ $labels.room }} is updating again."
+            "resolved": "{{ with $labels.room }}{{ . }}{{ else }}A sensor{{ end }} is updating again."
           },
           "labels": {
             "app": "ecowitt",
@@ -505,12 +505,12 @@
           "for": "1h",
           "keepFiringFor": "0s",
           "annotations": {
-            "summary": "{{ $labels.room }}'s battery is low.",
+            "summary": "{{ with $labels.room }}{{ . }}{{ else }}A sensor{{ end }}'s battery is low.",
             "headline": "These sensors' batteries are low.",
-            "item": "{{ $labels.room }}",
+            "item": "{{ with $labels.room }}{{ . }}{{ else }}A sensor{{ end }}",
             "description": "A sensor's low-battery flag, set for an hour.",
             "resolved_title": "Batteries fine again",
-            "resolved": "{{ $labels.room }}'s battery is no longer low."
+            "resolved": "{{ with $labels.room }}{{ . }}{{ else }}A sensor{{ end }}'s battery is no longer low."
           },
           "labels": {
             "app": "ecowitt",
@@ -569,12 +569,12 @@
           "for": "15m",
           "keepFiringFor": "0s",
           "annotations": {
-            "summary": "{{ $labels.room }} is at {{ printf \"%.1f\" $values.A.Value }} °C.",
+            "summary": "{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }} is at {{ printf \"%.1f\" $values.A.Value }} °C.{{ else }}A room is below 8 °C.{{ end }}",
             "headline": "These rooms are below 8 °C: pipes and plants are at risk.",
-            "item": "{{ $labels.room }}: {{ printf \"%.1f\" $values.A.Value }} °C",
+            "item": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}: {{ printf \"%.1f\" $values.A.Value }} °C{{ end }}",
             "description": "A room below 8 °C for 15 minutes: pipes and plants are at risk.",
             "resolved_title": "Rooms warm enough again",
-            "resolved": "{{ $labels.room }} is back above 8 °C."
+            "resolved": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }} is back above 8 °C."
           },
           "labels": {
             "app": "ecowitt",
@@ -632,12 +632,12 @@
           "for": "15m",
           "keepFiringFor": "0s",
           "annotations": {
-            "summary": "{{ $labels.room }} is at {{ printf \"%.1f\" $values.A.Value }} °C.",
+            "summary": "{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }} is at {{ printf \"%.1f\" $values.A.Value }} °C.{{ else }}A room is above 32 °C.{{ end }}",
             "headline": "These rooms are above 32 °C.",
-            "item": "{{ $labels.room }}: {{ printf \"%.1f\" $values.A.Value }} °C",
+            "item": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }}: {{ printf \"%.1f\" $values.A.Value }} °C{{ end }}",
             "description": "A room above 32 °C for 15 minutes.",
             "resolved_title": "Rooms cool enough again",
-            "resolved": "{{ $labels.room }} is back below 32 °C."
+            "resolved": "{{ with $labels.room }}{{ . }}{{ else }}A room{{ end }} is back below 32 °C."
           },
           "labels": {
             "app": "ecowitt",
@@ -711,10 +711,10 @@
           "for": "0s",
           "keepFiringFor": "30m",
           "annotations": {
-            "summary": "Repeated gusts of up to {{ printf \"%.0f\" $values.A.Value }} km/h at 10 m at {{ $labels.station }}.",
+            "summary": "Repeated gusts{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }} of up to {{ printf \"%.0f\" $values.A.Value }} km/h{{ end }} at 10 m{{ with $labels.station }} at {{ . }}{{ end }}.",
             "description": "Gusts above 70 km/h at 10 m (the estimate the wind_10m table holds) in at least 3 separate minutes of the last 10: the gust at which IPMA starts a yellow wind warning, repeated, so that one stray gust sends nothing.",
             "resolved_title": "Wind easing",
-            "resolved": "The wind has eased at {{ $labels.station }}: gusts above 70 km/h have not repeated for over half an hour."
+            "resolved": "The wind has eased{{ with $labels.station }} at {{ . }}{{ end }}: gusts above 70 km/h have not repeated for over half an hour."
           },
           "labels": {
             "app": "ecowitt",
@@ -772,10 +772,10 @@
           "for": "0s",
           "keepFiringFor": "30m",
           "annotations": {
-            "summary": "Rain at {{ printf \"%.1f\" $values.A.Value }} mm/h at {{ $labels.station }}.",
+            "summary": "Rain{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }} at {{ printf \"%.1f\" $values.A.Value }} mm/h{{ end }}{{ with $labels.station }} at {{ . }}{{ end }}.",
             "description": "A rain rate above 10 mm/h in the last 10 minutes.",
             "resolved_title": "Rain easing",
-            "resolved": "The heavy rain has eased at {{ $labels.station }}: under 10 mm/h for over half an hour."
+            "resolved": "The heavy rain has eased{{ with $labels.station }} at {{ . }}{{ end }}: under 10 mm/h for over half an hour."
           },
           "labels": {
             "app": "ecowitt",
@@ -833,10 +833,10 @@
           "for": "0s",
           "keepFiringFor": "1h",
           "annotations": {
-            "summary": "Pressure at {{ $labels.station }} has fallen {{ printf \"%.1f\" $values.A.Value }} hPa in 3 hours: a storm or a front is likely.",
+            "summary": "Pressure{{ with $labels.station }} at {{ . }}{{ end }}{{ if ne (printf \"%v\" $values.A.Value) \"<nil>\" }} has fallen {{ printf \"%.1f\" $values.A.Value }} hPa{{ else }} has fallen{{ end }} in 3 hours: a storm or a front is likely.",
             "description": "Sea-level pressure more than 3 hPa lower than 3 hours ago.",
             "resolved_title": "Pressure steadier",
-            "resolved": "Pressure at {{ $labels.station }} is no longer falling fast."
+            "resolved": "Pressure{{ with $labels.station }} at {{ . }}{{ end }} is no longer falling fast."
           },
           "labels": {
             "app": "ecowitt",

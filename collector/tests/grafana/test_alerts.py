@@ -171,7 +171,9 @@ def test_a_rule_with_an_alert_per_room_lists_them_under_one_headline(rule: dict[
     assert ("headline" in annotations) == per_room
     if per_room:
         assert "{{" not in annotations["headline"], "the headline is the same for every room"
-        assert annotations["item"].startswith("{{ $labels.room }}")
+        assert annotations["item"].startswith(("{{ $labels.room }}", "{{ with $labels.room }}")), (
+            "each room's item names the room first"
+        )
 
 
 def test_good_time_to_air_says_what_airing_would_do() -> None:
@@ -199,8 +201,9 @@ def test_damp_room_says_what_airing_would_do_to_each_room() -> None:
     assert "dewpoint" not in "".join(sql.values())
     for key in ("summary", "group", "item"):
         assert "dew point" not in annotations[key].lower()
-    assert annotations["item"].count("$values.D.Value") == 1
-    assert annotations["summary"].count("$values.D.Value") == 2
+    printed = r'printf \\?"%\.\d[^"]*\\?" \$values\.D\.Value'
+    assert len(re.findall(printed, annotations["item"])) == 1
+    assert len(re.findall(printed, annotations["summary"])) == 2
 
 
 def test_damp_room_groups_the_rooms_by_what_airing_would_do() -> None:
