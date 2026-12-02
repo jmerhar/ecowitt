@@ -4,8 +4,10 @@
 <style>
   .filters { display: flex; gap: .75rem; flex-wrap: wrap; align-items: end; }
   .filters label { display: block; font-size: .85rem; color: var(--muted); }
-  .sent { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .6rem; }
-  .sent li { border: 1px solid var(--line); border-radius: .4rem; padding: .6rem .8rem; }
+  .sent { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .6rem; grid-template-columns: minmax(0, 1fr); }
+  .sent li { border: 1px solid var(--line); border-radius: .4rem; padding: .6rem .8rem; min-width: 0; overflow-wrap: anywhere; }
+  .tabs { display: flex; gap: 1rem; margin-top: .5rem; }
+  .tabs a.here { font-weight: 600; text-decoration: none; }
   .sent .meta { font-size: .85rem; color: var(--muted); display: flex; gap: .75rem; flex-wrap: wrap; }
   .sent .resolved .title { color: var(--good, inherit); }
   .sent .title { font-weight: 600; margin: .2rem 0; }

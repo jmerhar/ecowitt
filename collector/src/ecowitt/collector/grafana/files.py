@@ -194,6 +194,10 @@ def contact_points_yaml(webhook_url: str, token_file: str) -> str:
                                 "httpMethod": "POST",
                                 "authorization_scheme": "Bearer",
                                 "authorization_credentials": "$__file{" + token_file + "}",
+                                # The recorded title and message are the same text the
+                                # delivering contact points send, rather than Grafana's default.
+                                "title": '{{ template "ecowitt.title" . }}',
+                                "message": '{{ template "ecowitt.body" . }}',
                             },
                         }
                     ],

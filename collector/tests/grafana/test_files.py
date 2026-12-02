@@ -390,3 +390,12 @@ def test_a_rule_re_added_while_its_deletion_is_pending_is_reported_as_held(tmp_p
     result = files.sync(tmp_path, written, state, set())
     assert result.held == (gone,)
     assert gone not in result.rules
+
+
+def test_each_app_webhook_records_the_text_the_ecowitt_templates_make() -> None:
+    """The recorded title and message come from the template, not Grafana's defaults."""
+    parsed = parse(files.contact_points_yaml("http://ecowitt:2552/api/notifications", "/run/t"))
+    for cp in parsed["contactPoints"]:
+        settings = cp["receivers"][0]["settings"]
+        assert settings["title"] == '{{ template "ecowitt.title" . }}'
+        assert settings["message"] == '{{ template "ecowitt.body" . }}'
