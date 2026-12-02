@@ -3,8 +3,34 @@
 Every release of Ecowitt Server: the collector image (`ghcr.io/jmerhar/ecowitt`) and, from 2.1.0,
 the dashboard image (`ghcr.io/jmerhar/ecowitt-dashboard`), which share one version. Versions follow
 [Semantic Versioning](https://semver.org): a major release changes the images' settings or stored
-data in a way that needs acting on. Any release can also ask for the Grafana dashboard or alert
-rules to be imported again. Either is listed under *Upgrading*.
+data in a way that needs acting on. Any release can also ask for the Grafana files the station
+writes to be written again. Either is listed under *Upgrading*.
+
+## Unreleased
+
+### Changed
+
+- The Grafana page is one page: its settings, the files to load, and the notifications token. The
+  Setup tab on the notifications page is gone; the Notifications page lists recorded notifications
+  and points to the Grafana page when none are recorded yet.
+- The alert files and the dashboard are downloaded as one zip, or as `weather.json`. The separate
+  alert file, rule-group and dashboard-paste downloads are gone.
+- A removed rule's deletion file stays in place. The station cannot ask Grafana whether the rule
+  is gone, so the file is removed by hand once it has taken effect; until then a rule added under
+  the same uid is held back and listed on the page.
+
+### Removed
+
+- Pushing the dashboard and the rules through Grafana's API, and the Grafana connection and its
+  service-account token. The station now writes files only.
+
+### Upgrading
+
+- The Grafana connection saved in `config.yaml` is ignored and dropped on the next save. Remove its
+  service-account token from Grafana.
+- Set the data source uid on the Grafana page: no alert or dashboard file is written until it is set.
+- A rule removed before this version has a deletion file that stays in place: remove it by hand once
+  the rule is gone from Grafana.
 
 ## 3.7.7 — 2026-12-02
 

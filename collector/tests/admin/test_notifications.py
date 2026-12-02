@@ -210,7 +210,7 @@ TOKEN_SHOWN = 'id="notifications-token">'
 
 class TestGrafanaPage:
     def test_starting_shows_the_token_once_and_keeps_only_its_hash(self, rig: Rig) -> None:
-        assert "Start recording" in rig.client.get("/grafana").text
+        assert "Make a token" in rig.client.get("/grafana").text
 
         page = rig.post("/grafana/notifications", {"action": "token"}).text
 
@@ -220,7 +220,6 @@ class TestGrafanaPage:
         assert token not in rig.store.path.read_text()
         again = rig.client.get("/grafana").text
         assert TOKEN_SHOWN not in again and "Stop recording" in again
-        assert f"http://ecowitt:2552{notifications.PATH}" in again
 
     def test_a_new_token_replaces_the_old_one(self, rig: Rig) -> None:
         first = rig.post("/grafana/notifications", {"action": "token"}).text
@@ -338,7 +337,7 @@ class TestNotificationsPage:
         reader = StandInReader()
         reading(rig, reader)
 
-        page = rig.client.get(f"/notifications?tab=notifications&days={days}").text
+        page = rig.client.get(f"/notifications?days={days}").text
 
         assert reader.asked[0][2] == timedelta(days=7)
         assert "No notifications in the last 7 days." in page
@@ -353,24 +352,9 @@ class TestNotificationsPage:
         assert page.count("<li class=") == 2
         assert "Only the newest 2 are listed" in page
 
-    def test_the_setup_tab_opens_until_a_notification_has_arrived(self, rig: Rig) -> None:
+    def test_the_list_points_to_the_grafana_page_until_recording_starts(self, rig: Rig) -> None:
         reading(rig, StandInReader())
-        html = rig.client.get("/notifications").text
-        assert "Set up notifications" in html
-
-    def test_the_list_opens_once_a_notification_has_arrived(self, rig: Rig) -> None:
-        reader = StandInReader()
-        reading(rig, reader)
-        reader.found.append(sent(5, "Damp room"))
-        html = rig.client.get("/notifications").text
-        assert "No notifications have arrived yet" not in html
-        assert "Set up notifications" not in html
-
-    def test_setup_can_always_be_reached(self, rig: Rig) -> None:
-        reader = StandInReader()
-        reading(rig, reader)
-        reader.found.append(sent(5, "Damp room"))
-        assert "Set up notifications" in rig.client.get("/notifications?tab=setup").text
+        assert 'href="/grafana#notifications"' in rig.client.get("/notifications").text
 
     def test_a_database_that_cannot_be_read_says_so(self, rig: Rig) -> None:
         assert "cannot be read back" in rig.client.get("/notifications").text
@@ -399,5 +383,5 @@ class ClosingReader(StandInReader):
 def test_the_page_works_when_the_reader_closes_after_each_read(rig: Rig) -> None:
     reader = ClosingReader([sent(5, "Damp room")])
     reading(rig, reader)
-    assert rig.client.get("/notifications?tab=notifications").status_code == 200
+    assert rig.client.get("/notifications").status_code == 200
     assert reader.closed

@@ -74,7 +74,7 @@ collector/src/ecowitt/collector/   (`ecowitt` is a namespace: no ecowitt/__init_
                   read it back, see README), hourly: `forecast` and `forecast_daily`, tagged
                   with how far ahead (`lead`) each row was made
     timezones.py  a station's time zone from its coordinates (offline, tzfpy), and validation
-    grafana.py    the Grafana page's files, and pushing them over Grafana's API
+    grafana.py    the alert rules' provisioning document for the stored units and data source
     notifications.py  a Grafana notification as a `notification` row, and the webhook's token
 
   grafana/        the Grafana dashboard and alert rules as templates, every unit-dependent spot
@@ -143,9 +143,9 @@ dashboard/Dockerfile  builds the page in a Node stage and serves it from the API
 grafana/          weather.json, the dashboard, and alerts.json, the alert rules: the collector's
                   templates rendered for the default units (make grafana); a renamed table or
                   field fails tests/grafana rather than blanking a panel or silencing an alert.
-                  files.py writes the provisioning files (one rule per file, deletions, the
+                  files.py writes the provisioning files (one rule per file, deletion files, the
                   contact points and the template in templates/); the admin's publish.py and
-                  provisioningfeed.py keep them written
+                  provisioningfeed.py keep them written. The station never calls Grafana's API
 bruno/            the Bruno collection: a request, with assertions, for every read endpoint of
                   the dashboard and the admin listener; environments/ keeps only local and example
                   (tests/test_bruno.py in dashboard/api and collector/tests/server guard both)
@@ -219,13 +219,12 @@ CHANGELOG.md      every release's notes; new work goes under `## Unreleased`
   bathroom* speaks only for a room below the level *Damp room* clears at, over the same six
   hours, so the two never fire together; change them together.
 - **A rule file and its deletion file never coexist.** Grafana deletes a rule on every start while
-  a `deleteRules` file names its uid, so the writer removes a deletion file only once Grafana's
-  rule API answers 404 for that uid, and writes a rule file for a uid only after that. The steps
-  are in `files.sync`, and its tests cover each step.
-- **The rule file and the API spell a rule differently.** `grafana/alerts.json` is a
-  provisioning file, which reads `keepFiringFor` and silently drops keys it does not know; the
-  provisioning API takes `keep_firing_for` and the interval in seconds. `admin/grafana.py`
-  converts for a push; `test_every_rule_key_is_one_a_provisioning_file_reads` guards the file.
+  a `deleteRules` file names its uid. A removed rule's file is taken away and its deletion file
+  written; a rule written for a uid is held back while its deletion file is there. The station
+  cannot ask Grafana whether a rule is gone, so it never removes a deletion file; the steps are in
+  `files.sync`, and its tests cover each one.
+- **`grafana/alerts.json` is a provisioning file**, which reads `keepFiringFor` and silently drops
+  keys it does not know; `test_every_rule_key_is_one_a_provisioning_file_reads` guards it.
 - **Page scripts live in `static/` and are tested with `node --test`**, not inlined. Node's own
   coverage measures them -- no npm packages -- and `bin/lcov-to-istanbul.py` turns its lcov into
   the istanbul files the shared tooling reads, so they are the `pages` suite in `coverage.toml`

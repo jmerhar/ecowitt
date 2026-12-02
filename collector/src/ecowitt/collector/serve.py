@@ -238,7 +238,7 @@ async def run(settings: Settings | None = None, handler: ReportHandler | None = 
             state=state,
         )
         store.subscribe(lambda _: forecast.wake())
-        provisioning = ProvisioningFeed(lambda: store.document, lookup_client, settings.data_dir)
+        provisioning = ProvisioningFeed(lambda: store.document, settings.data_dir)
         store.subscribe(lambda _: provisioning.wake())
         recompute = WindRecompute(delivery, lambda: _reader(store))
         closers.append(recompute.aclose)

@@ -10,12 +10,14 @@ except `/healthz` is behind the optional login once one is set.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import math
 import re
 import time
-from collections.abc import Callable
+import zipfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version as package_version
@@ -42,7 +44,6 @@ from ecowitt.collector.admin.provisioningfeed import ProvisioningFeed
 from ecowitt.collector.admin.stationconfig import (
     AdminLogin,
     ConfigDocument,
-    GrafanaEntry,
     NotificationsEntry,
     ProvisioningEntry,
     Station,
@@ -247,11 +248,6 @@ class AdminContext:
     sink: Sink | None = None
     #: Writes the provisioning files the configuration names; None for processes without one.
     provisioning: ProvisioningFeed | None = None
-    #: Whether a notification has been seen in the database; once true it stays true, so the
-    #: notifications page need not ask again.
-    notifications_seen: bool = False
-    #: Where Grafana held the station's items the last time the Grafana page asked.
-    last_provenance: grafana.Provenance | None = None
     #: A reader of the configured database, for the notifications page; None when it cannot be
     #: read back.
     make_reader: Callable[[], Reader | None] | None = None
@@ -496,20 +492,17 @@ def build_app(context: AdminContext) -> FastAPI:
 
     @app.get("/grafana")
     async def grafana_page(request: Request) -> Response:
-        found = await _grafana_provenance(context)
-        if found is not None:
-            context.last_provenance = found
         return _render(request, context, "grafana.html", _grafana_view(context))
 
     @app.get("/grafana/{name}")
     async def grafana_file(name: str) -> Response:
-        """One of the Grafana page's files, to download."""
+        """One of the files the Grafana page offers, to download."""
         available = _grafana_files(context)
         if name not in available:
             return PlainTextResponse("No such file.", status_code=404)
-        media_type, text = available[name]
+        media_type, body = available[name]
         return Response(
-            text,
+            body,
             media_type=media_type,
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )
@@ -521,54 +514,12 @@ def build_app(context: AdminContext) -> FastAPI:
             return form
         return _save_provisioning(request, context, form)
 
-    @app.post("/grafana/connection")
-    async def save_grafana(request: Request) -> Response:
-        form = await _form(request, context)
-        if isinstance(form, Response):
-            return form
-        return await _grafana_connection_action(request, context, form)
-
     @app.post("/grafana/notifications")
     async def grafana_notifications(request: Request) -> Response:
         form = await _form(request, context)
         if isinstance(form, Response):
             return form
         return _notifications_action(request, context, form)
-
-    @app.post("/grafana/push")
-    async def push_grafana(request: Request) -> Response:
-        form = await _form(request, context)
-        if isinstance(form, Response):
-            return form
-        entry = context.document.grafana
-        if entry is None:
-            return _grafana_error(request, context, "Save a Grafana connection first.")
-        parts = grafana.PARTS.get(form.get("what", "both"))
-        if parts is None:
-            return _grafana_error(request, context, "Choose what to push.")
-        written = context.document.provisioning
-        if written is not None and "rules" in parts and written.alerts_dir:
-            return _grafana_error(
-                request, context, "The alert rules are written to files on the station; push none."
-            )
-        if written is not None and "dashboard" in parts and written.dashboards_dir:
-            return _grafana_error(
-                request, context, "The dashboard is written to a file on the station; push none."
-            )
-        found = await _grafana_provenance(context)
-        if found is not None:
-            context.last_provenance = found
-        try:
-            done = await _with_client(
-                context,
-                lambda client: grafana.push(
-                    client, entry.model_dump(), context.document.units, VERSION, parts
-                ),
-            )
-        except grafana.GrafanaError as exc:
-            return _grafana_error(request, context, f"Grafana refused: {exc}.")
-        logger.info("pushed to Grafana: %s", done)
-        return RedirectResponse(f"/grafana?{urlencode({'message': done})}", status_code=303)
 
     return app
 
@@ -617,7 +568,6 @@ def _status(context: AdminContext) -> dict[str, object]:
             "failures": state.forecast_failures,
         },
         "recompute": _recompute_status(context),
-        "grafana": _grafana_status(context),
         "provisioning": _provisioning_status(context),
     }
 
@@ -674,124 +624,71 @@ def _provisioning_status(context: AdminContext) -> dict[str, object]:
         "enabled": True,
         "rules_written": len(latest.alerts.rules) if latest.alerts else 0,
         "deletions_pending": len(latest.alerts.deletions) if latest.alerts else 0,
-        "deletions_waiting_because": latest.waiting,
         "rules_held": list(latest.alerts.held) if latest.alerts else [],
         "dashboard": str(latest.dashboard) if latest.dashboard else None,
         "error": latest.error,
     }
 
 
-def _grafana_status(context: AdminContext) -> dict[str, object]:
-    """The Grafana connection, with the token reduced to whether it is set."""
-    entry = context.document.grafana
-    if entry is None:
-        return {"configured": False}
-    return {
-        "configured": True,
-        "url": _without_credentials(entry.url),
-        "token_set": bool(entry.token),
-        "datasource": entry.datasource,
-        "folder": entry.folder,
-    }
+def _grafana_files(context: AdminContext) -> dict[str, tuple[str, str | bytes]]:
+    """The files the Grafana page offers, by download name: the media type and body of each.
 
-
-def _grafana_files(context: AdminContext) -> dict[str, tuple[str, str]]:
-    """The Grafana page's files, by download name: the media type and text of each, for the
-    stored units and data source."""
+    The bodies are the ones the station writes, so a download and the written file are the same.
+    With no data source uid there is nothing to read from, so none are offered.
+    """
+    entry = context.document.provisioning or ProvisioningEntry()
+    if not entry.datasource:
+        return {}
     units = context.document.units
-    entry = context.document.grafana
-    provisioning_entry = context.document.provisioning or ProvisioningEntry()
-    datasource = (
-        provisioning_entry.datasource
-        or (entry.datasource_uid if entry else None)
-        or grafana.FILE_DATASOURCE
-    )
-    document = grafana.provisioning(units, datasource)
+    rules = files.rule_files(grafana.provisioning(units, entry.datasource), folder=entry.folder)
+    contents = {
+        files.TEMPLATES_FILE: files.templates_yaml(),
+        files.CONTACT_POINTS_FILE: files.contact_points_yaml(entry.webhook_url, entry.token_file),
+        **rules,
+    }
     return {
-        "weather.json": ("application/json", render.dumps(render.dashboard(units))),
-        "alerts.json": ("application/json", render.dumps(document)),
-        "rule-group.json": (
+        "weather.json": (
             "application/json",
-            render.dumps(grafana.rule_group(units, datasource)),
+            render.dumps(files.dashboard_json(units, entry.datasource)),
         ),
-        "ecowitt-rules.yaml": (
-            "application/yaml",
-            files.rules_yaml(document, folder=provisioning_entry.folder),
-        ),
-        "ecowitt-contact-points.yaml": (
-            "application/yaml",
-            files.contact_points_yaml(
-                provisioning_entry.webhook_url, provisioning_entry.token_file
-            ),
-        ),
-        "ecowitt-templates.yaml": ("application/yaml", files.templates_yaml()),
+        ZIP_NAME: ("application/zip", _zip(contents)),
     }
 
 
-async def _grafana_provenance(context: AdminContext) -> grafana.Provenance | None:
-    """Where Grafana holds the station's items, when a connection is saved and Grafana answers."""
-    entry = context.document.grafana
-    if entry is None:
-        return None
-    saved = {
-        "url": entry.url,
-        "token": entry.token,
-        "datasource": entry.datasource,
-        "folder": entry.folder,
-    }
-    try:
-        if context.http is not None:
-            return await grafana.provenance(context.http, saved)
-        async with httpx2.AsyncClient() as client:
-            return await grafana.provenance(client, saved)
-    except grafana.GrafanaError:
-        return None
+#: The download holding every alert file the station writes, for loading by hand.
+ZIP_NAME = "ecowitt-provisioning.zip"
+
+
+def _zip(contents: Mapping[str, str]) -> bytes:
+    """The named texts as one zip archive."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(contents):
+            archive.writestr(name, contents[name])
+    return buffer.getvalue()
 
 
 def _grafana_view(
     context: AdminContext,
     *,
-    message: str | None = None,
     error: str | None = None,
-    draft: dict[str, str] | None = None,
     token: str | None = None,
-    provenance: grafana.Provenance | None = None,
 ) -> dict[str, object]:
-    """What the Grafana page shows: the files, the connection they are pushed through, and
-    whether notifications are recorded -- with the token, just after it is made."""
+    """What the Grafana page shows: the settings, the files and the notifications' state."""
     units = context.document.units
-    files_ = _grafana_files(context)
     kinds = (Kind.TEMPERATURE, Kind.PRESSURE, Kind.RAIN, Kind.SPEED)
-    feed = context.provisioning
-    if provenance is None:
-        provenance = context.last_provenance
+    entry = context.document.provisioning or ProvisioningEntry()
     return {
         "units": ", ".join(SYMBOLS[from_canonical(k, 0.0, units)[1]] for k in kinds),
-        "dashboard": files_["weather.json"][1],
-        "provisioning": files_["alerts.json"][1],
-        "files": [name for name in files_ if name not in ("alerts.json", "rule-group.json")],
-        "group": grafana.rule_group(units)["title"],
-        "provisioning_settings": context.document.provisioning or ProvisioningEntry(),
-        "provisioning_status": _provisioning_status(context),
-        "provenance": provenance,
-        "refusal": {
-            "rules": provenance is not None and provenance.rules is True,
-            "dashboard": provenance is not None and provenance.dashboard is True,
-        },
-        "feed": feed is not None,
-        "settings": grafana.SETTINGS,
-        "connection": _grafana_status(context),
-        "draft": draft,
-        "message": message,
-        "error": error,
+        "settings": entry,
+        "status": _provisioning_status(context),
+        "downloads": sorted(_grafana_files(context)),
         "recording": context.document.notifications is not None,
         "notifications_path": notifications.PATH,
         "token": token,
+        "error": error,
     }
 
-
-#: The start of time for asking whether any notification has ever been recorded.
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 #: The spans the notifications page offers, in days, and the one it opens with.
 NOTIFICATION_DAYS = (1, 7, 30, 365)
@@ -813,9 +710,6 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
         "items": [],
         "rules": [],
         "more": False,
-        "ever": False,
-        "tab": _tab(query.get("tab", ""), False),
-        "setup_files": [name for name in _grafana_files(context) if name.startswith("ecowitt-")],
     }
     reader = context.make_reader() if context.make_reader else None
     if reader is None:
@@ -832,19 +726,11 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
             start=end - timedelta(days=days),
             end=end,
         )
-        if context.notifications_seen:
-            view["ever"] = True
-        else:
-            view["ever"] = bool(
-                await reader.points(None, notifications.TABLE, ["message"], start=_EPOCH, end=end)
-            )
-            context.notifications_seen = bool(view["ever"])
     except ReadError as exc:
         view["error"] = f"Could not read the notifications: {exc}"
         return view
     finally:
         await reader.aclose()
-    view["tab"] = _tab(query.get("tab", ""), bool(view["ever"]))
     view["rules"] = sorted({p.tags.get("rule", "") for p in points} - {""})
     chosen = [
         p
@@ -855,14 +741,6 @@ async def _notifications_view(context: AdminContext, query: dict[str, str]) -> d
     view["more"] = len(chosen) > NOTIFICATION_LIMIT
     view["items"] = [_notification(context, p) for p in chosen[:NOTIFICATION_LIMIT]]
     return view
-
-
-def _tab(requested: str, ever: bool) -> str:
-    """Which tab the notifications page shows: setup until a notification has arrived, unless the
-    page asks for the other tab; setup can always be reached."""
-    if requested in ("setup", "notifications"):
-        return requested
-    return "notifications" if ever else "setup"
 
 
 def _notification(context: AdminContext, point: Any) -> dict[str, object]:
@@ -935,7 +813,7 @@ def _save_provisioning(request: Request, context: AdminContext, form: dict[str, 
             **{name: values[name] or defaults[name] for name in PROVISIONING_FIELDS[2:]},
         )
     except ValidationError as exc:
-        return _setup_error(request, context, _validation_message(exc))
+        return _grafana_error(request, context, _validation_message(exc))
     document = context.document.model_copy(update={"provisioning": entry})
     turned_off = not (entry.alerts_dir or entry.dashboards_dir)
     return _save(
@@ -947,74 +825,15 @@ def _save_provisioning(request: Request, context: AdminContext, form: dict[str, 
     )
 
 
-async def _grafana_connection_action(
-    request: Request, context: AdminContext, form: dict[str, str]
-) -> Response:
-    """Save, test or remove the Grafana connection.
-
-    A token left empty keeps the saved one, as the database token does; it is never put back
-    into the page. Saving looks the data source up, so the rules offered for copying can name
-    its uid, and so a name Grafana does not know is refused while it can still be corrected.
-    """
-    if form.get("action") == "clear":
-        return _save(
-            request,
-            context,
-            context.document.model_copy(update={"grafana": None}),
-            "Grafana connection removed.",
-            page="/grafana",
-        )
-    typed = {s.name: form.get(s.name, "").strip() for s in grafana.SETTINGS}
-    saved = context.document.grafana
-    values = grafana.values_of({**typed, "token": typed["token"] or (saved.token if saved else "")})
-    found = store_settings.check(grafana.SETTINGS, values, "Grafana")
-    if found:
-        return _grafana_error(request, context, "; ".join(found) + ".", draft=typed)
-    try:
-        source = await _with_client(context, lambda client: grafana.check(client, values))
-    except grafana.GrafanaError as exc:
-        return _grafana_error(request, context, f"Grafana refused: {exc}.", draft=typed)
-    if form.get("action") == "test":
-        return _render(
-            request,
-            context,
-            "grafana.html",
-            _grafana_view(
-                context,
-                message=f"Grafana accepts the token, and {source.name} is an InfluxDB data "
-                "source. Save to use it.",
-                draft=typed,
-            ),
-        )
-    entry = GrafanaEntry(**values, datasource_uid=source.uid)
-    return _save(
-        request,
-        context,
-        context.document.model_copy(update={"grafana": entry}),
-        f"Saved the Grafana connection, reading the data source {source.name}.",
-        page="/grafana",
-    )
-
-
-def _grafana_error(
-    request: Request, context: AdminContext, error: str, *, draft: dict[str, str] | None = None
-) -> Response:
-    """The Grafana page again, with the error and whatever was typed into its form."""
+def _grafana_error(request: Request, context: AdminContext, error: str) -> Response:
+    """The Grafana page again, with the error."""
     return _render(
         request,
         context,
         "grafana.html",
-        _grafana_view(context, error=error, draft=draft),
+        _grafana_view(context, error=error),
         status_code=400,
     )
-
-
-async def _with_client(context: AdminContext, call: Any) -> Any:
-    """Run `call` with the shared HTTP client, or a short-lived one when there is none."""
-    if context.http is not None:
-        return await call(context.http)
-    async with httpx2.AsyncClient() as client:
-        return await call(client)
 
 
 def _spool_status(state: State, spool: Spool | None) -> dict[str, object] | None:
@@ -1648,17 +1467,19 @@ def _save(
     *,
     page: str = "/setup",
 ) -> Response:
-    """Save a changed document and redirect, or show why it could not be saved."""
+    """Save a changed document and redirect, or show why it could not be saved on the page it was
+    sent from."""
+    show_error = _grafana_error if page == "/grafana" else _setup_error
     if context.store is None:
-        return _setup_error(request, context, "This process has no configuration file to change.")
+        return show_error(request, context, "This process has no configuration file to change.")
     try:
         context.store.replace(document)
     except (ValidationError, ValueError) as exc:
         message_text = _validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
-        return _setup_error(request, context, message_text)
+        return show_error(request, context, message_text)
     except OSError as exc:
         logger.exception("could not save the configuration")
-        return _setup_error(request, context, f"Could not save the configuration: {exc.strerror}")
+        return show_error(request, context, f"Could not save the configuration: {exc.strerror}")
     logger.info("configuration changed: %s", message)
     return RedirectResponse(f"{page}?{urlencode({'message': message})}", status_code=303)
 

@@ -48,7 +48,7 @@ from pydantic import (
     model_validator,
 )
 
-from ecowitt.collector.admin import grafana, timezones
+from ecowitt.collector.admin import timezones
 from ecowitt.core import weathermodel, windheight
 from ecowitt.core.preferences import Preferences
 from ecowitt.core.store import settings
@@ -137,31 +137,6 @@ class AdminLogin(BaseModel):
     password_hash: str = Field(min_length=1)
 
 
-class GrafanaEntry(BaseModel):
-    """The Grafana the Grafana page pushes the dashboard and alert rules to, and its token."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    url: str
-    token: str
-    #: The data source's name in Grafana.
-    datasource: str = grafana.FILE_DATASOURCE
-    folder: str = "Weather"
-    #: Its uid, as Grafana gave it when the connection was saved: what the rules offered for
-    #: copying name. A push looks the name up afresh.
-    datasource_uid: str | None = None
-
-    @model_validator(mode="after")
-    def _declared(self) -> Self:
-        """Refuse a connection the Grafana settings would not accept."""
-        found = settings.check(
-            grafana.SETTINGS, self.model_dump(exclude={"datasource_uid"}), "Grafana"
-        )
-        if found:
-            raise ValueError("; ".join(found))
-        return self
-
-
 class ProvisioningEntry(BaseModel):
     """Where the provisioning files are written for Grafana to load, and how they name Grafana."""
 
@@ -220,9 +195,16 @@ class ConfigDocument(BaseModel):
     store: StoreEntry | None = None
     stations: list[StationEntry] = Field(default_factory=list)
     admin: AdminLogin | None = None
-    grafana: GrafanaEntry | None = None
     provisioning: ProvisioningEntry | None = None
     notifications: NotificationsEntry | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_retired_keys(cls, data: object) -> object:
+        """Drop the Grafana connection that earlier versions saved, which nothing reads now."""
+        if isinstance(data, dict) and "grafana" in data:
+            return {key: value for key, value in data.items() if key != "grafana"}
+        return data
 
     @model_validator(mode="after")
     def _unique(self) -> Self:

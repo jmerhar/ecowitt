@@ -353,17 +353,16 @@ time zone or in your browser's, keeping the station and the time range.
 
 To install it, add an InfluxDB data source with query language **SQL**, the database this server
 writes to, and a token that can read it (`influxdb3 create token --permission
-"db:weather:read" --name grafana`). Then push the dashboard from the admin listener's
-[Grafana page](#the-grafana-page), or import it under *Dashboards → New → Import* and choose that
-data source: paste it from that page, which writes it for the units this server stores, or use
-the file here, written for the default ones (°C, hPa, km/h, mm). It expects a data source named
-`weather` and offers a choice of the others.
+"db:weather:read" --name grafana`). The station writes the dashboard into the directory named on
+the [Grafana page](#setting-up-grafana), or import the file it offers there under *Dashboards →
+New → Import* and choose that data source. The file here is written for the default units (°C,
+hPa, km/h, mm).
 
 ## Grafana alerts
 
 [`grafana/alerts.json`](grafana/alerts.json) holds alert rules in Grafana's provisioning format,
 one alert per room or station (*Good time to air* and *Close the windows* are one per station).
-The thresholds below are in the default units; the [Grafana page](#the-grafana-page) converts them
+The thresholds below are in the default units; the [Grafana page](#setting-up-grafana) converts them
 for others:
 
 | Rule | Fires when | Severity |
@@ -379,11 +378,10 @@ for others:
 | Heavy rain | a rain rate above 10 mm/h in the last 10 minutes | info |
 | Pressure falling fast | sea-level pressure more than 3 hPa lower than 3 hours ago | info |
 
-- Push them from the [Grafana page](#the-grafana-page), or load them through Grafana's file
-  provisioning or its alerting API; the page gives the file, and the command for the API, for
-  the units this server stores. The file here is written for the default units.
+- The station writes them as files for Grafana's provisioning, for the units it stores (see
+  [Setting up Grafana](#setting-up-grafana)). The file here is written for the default units.
 - The file here reads the data source whose uid is `weather`: give yours that uid, or replace
-  it before loading the file. The Grafana page writes in the one saved there.
+  it before loading the file. The station reads the uid set on its Grafana page.
 - Routing is yours to set up. Every rule carries the labels `app=ecowitt` and `severity`
   (`warning` or `info`, the second suiting quiet hours); *Good time to air*, *Close the windows*,
   *Damp room* and *Air the bathroom* also carry `resolve_message=off`, for a contact point that
@@ -410,68 +408,41 @@ for others:
   A sensor silent for more than 7 days drops out of the rule.
 - A query that fails raises Grafana's own *DatasourceError* alert, with the rule's labels.
 
-### The Grafana page
+### Setting up Grafana
 
-The admin listener's *Grafana* page writes the dashboard and the rules for the units this server
-stores -- their field names, thresholds, display units and messages -- and offers each to copy
-or download, with the command that loads the rules through Grafana's API.
+The admin listener's *Grafana* page sets up everything Grafana needs from this server. The station
+writes files that Grafana loads; it never calls Grafana's API.
 
-Save Grafana's address there, a service-account token, and the name of the InfluxDB data source
-the rules should read (`weather` unless another is named), and the page pushes the dashboard,
-the rules as the `ecowitt` group, or both, into a folder (*Weather* unless another is named;
-created if Grafana has none by that name). Each replaces what it sends whole and leaves the other alone: pushing the dashboard
-overwrites changes made to it in Grafana, and pushing the rules overwrites the group, deleting a
-rule added to it there. The rules stay editable in Grafana. Contact points and notification
-policies are left alone.
+1. **Settings.** Give the alert directory (where Grafana loads alert files) and the dashboard
+   directory. Give the data source's **uid** as Grafana shows it in the data source's settings,
+   not its name: no alert file is written until it is set. The folder (*Weather* unless another
+   is named), the webhook address and the token file are optional. Leave both directories blank
+   to write nothing.
+2. **Files.** The station writes them at startup, after each save, and hourly. Its alert files are
+   one rule per file, with the notification template and the app's contact points beside them. A
+   zip on the page holds all of them, for loading by hand, and `weather.json` is the dashboard.
+3. **Reload.** Restart Grafana, or reload its alerting, after the alert files change. Grafana loads
+   the dashboard on its own within about a minute.
 
-Grafana's open-source edition lets a service account load alert rules only with the **Editor**
-role: in Grafana, *Administration → Users and access → Service accounts*, add one with that role
-and a token for it. The token is kept in `config.yaml` beside the database's and never shown
-again.
+A rule keeps its uid, so renaming it updates it in place. A removed rule is deleted through a
+`ecowitt-delete-<uid>.yaml` file, which Grafana applies on every start. The station does not remove
+that file, since it cannot ask Grafana whether the rule is gone: remove it by hand once the rule has
+gone from Grafana. While it is there, a rule added again under the same uid is held back, and the
+page lists it. Changing the alert directory leaves the rule files in the old directory; remove them
+there.
 
-### Provisioning files
-
-Instead of pushing, the station can write the files Grafana loads itself, so a change to the
-station takes effect in Grafana without copying anything. Name the directories in the Grafana
-page's *Provisioning files* section, and the station writes into them when it starts, when those
-settings change, and hourly:
-
-- **Alert directory:** one file per alert rule, each a one-rule group in the *folder* (*Weather*
-  unless another is named), with the notification template (`ecowitt-templates.yaml`) and the
-  app's contact points (`ecowitt-contact-points.yaml`) beside them.
-- **Dashboard directory:** `weather.json`, for Grafana's dashboard file provider.
-
-Each file is replaced atomically, so Grafana never reads half of one. Grafana applies the files
-when it starts: restart it after the station has written them. A rule keeps its uid, so a changed
-title updates it in place. A removed rule is deleted through a `deleteRules` file, which the
-station keeps until Grafana's rule API answers 404 for that uid; the station asks Grafana through
-the connection on the same page, so a deletion waits while no connection is saved, and the token
-must stay until none is pending.
-
-A removed rule is deleted only after Grafana's rule API confirms it is gone, and that check needs the Grafana connection on the same page: while no connection is saved, the removal waits, and the status says so. A rule added again under a uid whose deletion is still pending is held back until that deletion is confirmed, and listed on the same page. Changing the alert directory leaves the rule files in the old one; remove them there. The data source is its uid as Grafana shows it in its settings, not its name, and no rule file is written until it is set. The token file is the path, inside Grafana's own container, of a file holding only the recording token: no trailing newline, since the endpoint compares it exactly. Rules and dashboards that Grafana holds from files cannot be pushed over: the page hides the push
-for them and says why, and the server refuses it. Downloads of every file are on the same page.
+Rules and dashboards that Grafana holds from files cannot be edited in Grafana.
 
 ### Recording notifications
 
-The Grafana page can also record every notification Grafana sends. The notifications page's
-*Setup* tab, shown until the first notification arrives, lists the steps. *Start recording* makes a
-token, shown once (only its hash is kept in `config.yaml`); then add a second **Webhook**
-integration to each contact point whose notifications to record, beside the one that delivers
-them:
+Grafana can record every notification it sends, on the Notifications page. The
+Grafana page's *Notifications* section makes a token, shown once (only its hash is kept in
+`config.yaml`). The app's contact points post to `/api/notifications` with that token, read from the
+token file: save it there with no trailing newline, so the file holds exactly the token, and
+reload Grafana's alerting. A new token replaces the old one at once; *Stop recording* forgets it.
 
-- *URL*: the admin listener as Grafana reaches it, then `/api/notifications` -- for a Grafana in
-  the same Docker network, `http://ecowitt:2552/api/notifications`;
-- *Authorization header*: scheme `Bearer`, with the token as its credentials;
-- *Title* and *Message*: the templates the delivering integration uses, so the record reads like
-  the message sent.
-
-The integration receives the same notifications as the one beside it, at the same times, so the
-record is what was sent. Each becomes a row of the `notification` table, listed newest first on
-the admin listener's *Notifications* page (filtered by span, rule and whether it was sent or
-resolved, in each station's time zone) and on the Grafana dashboard. The route answers only a
-request carrying the token: it skips the admin listener's host check and login, which a Grafana
-posting from another container could not pass. *Make a new token* replaces the token at once;
-*Stop recording* forgets it.
+The route answers only a request carrying the token. It skips the admin listener's host check and
+login, which a Grafana posting from another container could not pass.
 
 ## Public dashboard
 
@@ -681,7 +652,7 @@ on the public npm registry.
    anything an operator must do under *Upgrading*. Before a release, check the README,
    `CLAUDE.md` and the changelog against the code.
 2. Choose the version: a major release changes the images' settings or the stored data in a way
-   that needs acting on; asking for the Grafana files to be imported again fits a minor one.
+   that needs acting on; asking for the Grafana files to be written again fits a minor one.
 3. `make release VERSION=X.Y.Z` on a clean `main`. It writes the version into every manifest,
    dates the Unreleased section, commits `chore(release): X.Y.Z` and tags `vX.Y.Z` with that
    section as the tag's message, signed when git has a signing key. It pushes nothing, and leaves

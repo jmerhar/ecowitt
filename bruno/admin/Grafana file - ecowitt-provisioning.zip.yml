@@ -1,11 +1,11 @@
 info:
-  name: Grafana file - rule-group.json
+  name: Grafana file - ecowitt-provisioning.zip
   type: http
-  seq: 6
+  seq: 5
 
 http:
   method: GET
-  url: "{{admin_url}}/grafana/rule-group.json"
+  url: "{{admin_url}}/grafana/ecowitt-provisioning.zip"
   auth: inherit
 
 runtime:
@@ -20,3 +20,5 @@ settings:
   followRedirects: true
   maxRedirects: 5
   forwardAuthorizationHeader: true
+
+docs: Needs the Grafana page's data source uid set; without it nothing is offered and the request answers 404.

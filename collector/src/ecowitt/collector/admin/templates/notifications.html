@@ -6,12 +6,6 @@
   .filters label { display: block; font-size: .85rem; color: var(--muted); }
   .sent { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .6rem; grid-template-columns: minmax(0, 1fr); }
   .sent li { border: 1px solid var(--line); border-radius: .4rem; padding: .6rem .8rem; min-width: 0; overflow-wrap: anywhere; }
-  .tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--line); margin-top: .5rem; }
-  .tabs a { padding: .4rem .9rem; color: var(--muted); text-decoration: none;
-            border: 1px solid transparent; border-bottom: 0; border-radius: .4rem .4rem 0 0; }
-  .tabs a:hover { color: inherit; }
-  .tabs a.here { color: inherit; font-weight: 600; border-color: var(--line);
-                 background: var(--surface, transparent); margin-bottom: -1px; }
   .sent .meta { font-size: .85rem; color: var(--muted); display: flex; gap: .75rem; flex-wrap: wrap; }
   .sent .resolved .title { color: var(--good, inherit); }
   .sent .title { font-weight: 600; margin: .2rem 0; }
@@ -21,34 +15,11 @@
 {% block content %}
 <section>
   <h2>Notifications</h2>
-  <nav class="tabs">
-    <a href="/notifications?tab=notifications" {% if tab == 'notifications' %}class="here"{% endif %}>Notifications</a>
-    <a href="/notifications?tab=setup" {% if tab == 'setup' %}class="here"{% endif %}>Setup</a>
-  </nav>
 </section>
-{% if tab == 'setup' %}
 <section>
-  <h2>Set up notifications</h2>
-  <p>Grafana posts each notification it sends to this server, which keeps it and lists it here.
-    Set it up in three steps.</p>
-  <ol>
-    <li>Create the token on the <a href="/grafana#notifications">Grafana page</a>, under
-      <em>Record notifications</em>. It is shown once; keep it.</li>
-    <li>Save the token into the file Grafana reads for it (the token file on the Grafana page), so
-      the contact points can send it.</li>
-    <li>Load the files below into Grafana, or write them into its provisioning directories.</li>
-  </ol>
-  <div class="copy">
-    {% for name in setup_files %}<a href="/grafana/{{ name }}">Download {{ name }}</a> {% endfor %}
-  </div>
-  <p class="muted">Route each ecowitt alert to its contact point and to the app's contact point;
-    the app's contact points are the ones named <code>ecowitt-…-app</code> in the files.</p>
-</section>
-{% else %}
-<section>
-  {% if not ever %}
-    <p class="muted">No notifications have arrived yet. Set up recording in the
-      <a href="/notifications?tab=setup">Setup</a> tab.</p>
+  {% if not recording %}
+    <p class="muted">Notifications are recorded once Grafana posts them here: set this up on the
+      <a href="/grafana#notifications">Grafana page</a>.</p>
   {% endif %}
   <form method="get" action="/notifications" class="filters">
     <div><label for="days">Within</label>
@@ -89,5 +60,4 @@
     <p class="muted">No notifications {{ 'in the last day' if days == 1 else 'in the last ' ~ days ~ ' days' }}{% if rule or status %} that match{% endif %}.</p>
   {% endif %}
 </section>
-{% endif %}
 {% endblock %}

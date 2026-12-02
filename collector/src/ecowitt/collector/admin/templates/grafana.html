@@ -1,182 +1,83 @@
 {% extends "base.html" %}
 {% block title %}Grafana · Ecowitt Server{% endblock %}
 {% block head %}
-<script src="/static/clipboard.js" defer></script>
 <style>
-  textarea.json { width: 100%; height: 14rem; font: .8rem ui-monospace, monospace; }
+  .steps { margin: .5rem 0 0; padding-left: 1.25rem; }
+  .steps li { margin: .25rem 0; }
+  .downloads { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .75rem; }
   pre.command { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
-  .copy { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-top: .5rem; }
 </style>
 {% endblock %}
 {% block content %}
 <section>
   <h2>Grafana</h2>
-  <p>A dashboard and alert rules for this server's data, written for the units it stores:
-    <strong>{{ units }}</strong>. Push them to Grafana from here, or copy them below. Readings
-    stored before a change of units keep the field names of the old ones, so the panels show them
-    no longer.</p>
+  <p>Ecowitt writes the alert rules, the notification contact points and the dashboard as files
+    that Grafana loads. Grafana reads them; ecowitt never calls Grafana's API. Written for the units
+    this server stores: <strong>{{ units }}</strong>.</p>
+  <ol class="steps">
+    <li>Set the directories and the data source below, and save. Ecowitt writes the files at
+      startup, after each save, and hourly.</li>
+    <li>Restart Grafana, or reload its alerting, after the alert files change. Grafana loads the
+      dashboard on its own within a minute.</li>
+    <li>Check the <a href="/notifications">Notifications</a> page once a notification arrives.</li>
+  </ol>
 </section>
 
 <section>
-  <h2>Push to Grafana</h2>
-  {% if connection.configured %}
-    <p>Pushing to <code>{{ connection.url }}</code>: the dashboard and the rules go to the
-      <strong>{{ connection.folder }}</strong> folder, and the rules read the data source
-      <code>{{ connection.datasource }}</code>.</p>
-    {% if refusal.rules or refusal.dashboard %}
-      <p><strong>Some of this is provisioned from files</strong>: {% if refusal.rules %}the alert rules{% endif %}{% if refusal.rules and refusal.dashboard %} and {% endif %}{% if refusal.dashboard %}the dashboard{% endif %}
-        come from files on the station, so Grafana cannot take a push over them. Change the files
-        and let Grafana load them; the buttons below only push what is not provisioned.</p>
-    {% endif %}
-    <form method="post" action="/grafana/push" class="inline">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      {% if not (refusal.rules or refusal.dashboard) %}<button type="submit" name="what" value="both">Push both</button>{% endif %}
-      {% if not refusal.dashboard %}<button class="secondary" type="submit" name="what" value="dashboard">Dashboard only</button>{% endif %}
-      {% if not refusal.rules %}<button class="secondary" type="submit" name="what" value="rules">Alert rules only</button>{% endif %}
-    </form>
-    <p class="muted">Each replaces what it sends whole, and leaves the other as it is: pushing the
-      dashboard overwrites changes made to it in Grafana, and pushing the rules overwrites the
-      <code>{{ group }}</code> rule group, deleting a rule added to it there. Contact points and
-      notification policies are left alone.</p>
-  {% else %}
-    <p class="muted">Give Grafana's address and a service-account token to push from here. In
-      Grafana, <em>Administration → Users and access → Service accounts</em>: add one with the
-      <strong>Editor</strong> role, which provisioning alert rules needs, and a token for it.</p>
-  {% endif %}
-  <form method="post" action="/grafana/connection">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="fields">
-    {% for setting in settings %}
-      {% set typed = draft.get(setting.name) if draft else none %}
-      <div><label for="grafana-{{ setting.name }}">{{ setting.label }}{% if not setting.required %} ({{ setting.optional }}){% endif %}</label>
-      {% if setting.secret %}
-        <input id="grafana-{{ setting.name }}" name="{{ setting.name }}" type="password" autocomplete="off"
-               value="{{ typed or '' }}"
-               placeholder="{{ 'set; leave empty to keep it' if connection.token_set else setting.help }}">
-      {% else %}
-        <input id="grafana-{{ setting.name }}" name="{{ setting.name }}"
-               value="{{ typed if typed is not none else (connection[setting.name] if connection.configured else setting.default) }}"
-               placeholder="{{ setting.help }}">
-      {% endif %}
-      </div>
-    {% endfor %}
-    </div>
-    <button type="submit" name="action" value="save">Save</button>
-    <button class="secondary" type="submit" name="action" value="test">Test connection</button>
-    {% if connection.configured %}
-    <button class="danger" type="submit" name="action" value="clear">Remove</button>
-    {% endif %}
-  </form>
-</section>
-
-<section>
-  <h2>Record notifications</h2>
-  <p>Grafana can post each notification it sends here too, kept in the <code>notification</code>
-    table and listed on the dashboard: add a second <strong>Webhook</strong> integration to each
-    contact point whose notifications to record, beside the one that delivers them, so it receives
-    the same notifications at the same times.</p>
-  {% if token %}
-    <p><strong>The new token, shown this once:</strong></p>
-    <pre class="command" id="notifications-token">{{ token }}</pre>
-    <div class="copy">
-      <button type="button" class="secondary" data-copy="notifications-token" data-status="token-status">Copy</button>
-      <span id="token-status" class="muted" role="status"></span>
-    </div>
-  {% endif %}
-  {% if recording or token %}
-    <p>In the webhook integration's settings:</p>
-    <ul>
-      <li><em>URL</em>: this listener's address as Grafana reaches it, then
-        <code>{{ notifications_path }}</code> -- for a Grafana in the same Docker network,
-        <code>http://ecowitt:2552{{ notifications_path }}</code>.</li>
-      <li><em>Authorization header</em>: scheme <code>Bearer</code>, and the token as its
-        credentials.</li>
-      <li><em>Title</em> and <em>Message</em>: the templates the delivering integration uses, so
-        the record reads like the message sent.</li>
-    </ul>
-    <form method="post" action="/grafana/notifications" class="inline">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="secondary" type="submit" name="action" value="token">Make a new token</button>
-      <button class="danger" type="submit" name="action" value="stop">Stop recording</button>
-    </form>
-    <p class="muted">A new token replaces the old one at once; only a hash of it is kept, so a lost
-      one cannot be shown again.</p>
-  {% else %}
-    <form method="post" action="/grafana/notifications" class="inline">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" name="action" value="token">Start recording</button>
-    </form>
-  {% endif %}
-</section>
-
-<section>
-  <h2>Provisioning files</h2>
-  <p>Write these files where Grafana loads them, and the station keeps them current: the rule
-    files and the notification template and contact points into the alert directory, the dashboard
-    into the dashboard directory. Leave both directories blank to write nothing.</p>
-  {% if provisioning_status.enabled %}
-    <p class="muted">Last run: {{ provisioning_status.rules_written }} rule files written,
-      {{ provisioning_status.deletions_pending }} deletions waiting for Grafana to confirm{% if provisioning_status.deletions_waiting_because %}: {{ provisioning_status.deletions_waiting_because }}{% endif %}.
-      {% if provisioning_status.rules_held %}{{ provisioning_status.rules_held|length }} rule files held back until their deletion is confirmed: {{ provisioning_status.rules_held|join(', ') }}.{% endif %}
-      {% if provisioning_status.error %}<strong>Error:</strong> {{ provisioning_status.error }}{% endif %}</p>
-  {% endif %}
+  <h2>Files</h2>
   <form method="post" action="/grafana/provisioning">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="fields">
-      <div><label for="prov-alerts">Alert directory (optional)</label>
-        <input id="prov-alerts" name="alerts_dir" value="{{ provisioning_settings.alerts_dir or '' }}" placeholder="e.g. /alerting"></div>
-      <div><label for="prov-dashboards">Dashboard directory (optional)</label>
-        <input id="prov-dashboards" name="dashboards_dir" value="{{ provisioning_settings.dashboards_dir or '' }}" placeholder="e.g. /dashboards"></div>
-      <div><label for="prov-folder">Folder for the rules</label>
-        <input id="prov-folder" name="folder" value="{{ provisioning_settings.folder }}"></div>
+      <div><label for="prov-alerts">Alert directory</label>
+        <input id="prov-alerts" name="alerts_dir" value="{{ settings.alerts_dir or '' }}" placeholder="/alerting"></div>
+      <div><label for="prov-dashboards">Dashboard directory</label>
+        <input id="prov-dashboards" name="dashboards_dir" value="{{ settings.dashboards_dir or '' }}" placeholder="/dashboards"></div>
       <div><label for="prov-datasource">Data source uid</label>
-        <input id="prov-datasource" name="datasource" value="{{ provisioning_settings.datasource }}"></div>
-      <div><label for="prov-webhook">Webhook address Grafana uses (optional)</label>
-        <input id="prov-webhook" name="webhook_url" value="{{ provisioning_settings.webhook_url }}"></div>
-      <div><label for="prov-token">Token file Grafana reads (optional)</label>
-        <input id="prov-token" name="token_file" value="{{ provisioning_settings.token_file }}"></div>
+        <input id="prov-datasource" name="datasource" value="{{ settings.datasource }}" placeholder="from Grafana's data source settings"></div>
+      <div><label for="prov-folder">Folder for the rules</label>
+        <input id="prov-folder" name="folder" value="{{ settings.folder }}"></div>
+      <div><label for="prov-webhook">Webhook address Grafana uses</label>
+        <input id="prov-webhook" name="webhook_url" value="{{ settings.webhook_url }}"></div>
+      <div><label for="prov-token">Token file Grafana reads</label>
+        <input id="prov-token" name="token_file" value="{{ settings.token_file }}"></div>
     </div>
+    <p class="muted">Leave both directories blank to write nothing.</p>
     <button type="submit">Save</button>
   </form>
-  <div class="copy">
-    {% for name in files %}<a href="/grafana/{{ name }}">Download {{ name }}</a> {% endfor %}
-  </div>
-</section>
-
-<section>
-  <h2>Dashboard</h2>
-  <p>In Grafana, <em>Dashboards → New → Import</em>: paste this, or upload the file, and choose the
-    InfluxDB data source that reads this server's database (with query language SQL).</p>
-  <textarea id="dashboard-json" class="json" readonly aria-label="Dashboard JSON">{{ dashboard }}</textarea>
-  <div class="copy">
-    <button type="button" class="secondary" data-copy="dashboard-json" data-status="dashboard-status">Copy</button>
+  {% if status.enabled %}
+    <p class="muted">Last written: {{ status.rules_written }} alert files, {{ status.deletions_pending }} deletion
+      files kept{% if status.rules_held %}; held back, since their deletion is still in place: {{ status.rules_held|join(', ') }}{% endif %}.
+      {% if status.error %}<strong>Error:</strong> {{ status.error }}{% endif %}</p>
+  {% endif %}
+  {% if downloads %}
+  <div class="downloads">
+    <a href="/grafana/ecowitt-provisioning.zip">Download the alert files (zip)</a>
     <a href="/grafana/weather.json">Download weather.json</a>
-    <span id="dashboard-status" class="muted" role="status"></span>
   </div>
+  {% endif %}
 </section>
 
 <section>
-  <h2>Alert rules</h2>
-  <p>Grafana cannot take alert rules pasted into its pages. Push them from above, or load them one
-    of two ways:</p>
-  <h3 class="sub">As one provisioning file</h3>
-  <p class="muted">All the rules in one file, for loading by hand into a Grafana that does not read
-    the station's directory. It repeats the per-rule files above, so load one or the other, never
-    both into the same directory.</p>
-  <textarea id="alerts-json" class="json" readonly aria-label="Alert rules provisioning file">{{ provisioning }}</textarea>
-  <div class="copy">
-    <button type="button" class="secondary" data-copy="alerts-json" data-status="alerts-status">Copy</button>
-    <a href="/grafana/alerts.json">Download alerts.json</a>
-    <span id="alerts-status" class="muted" role="status"></span>
-  </div>
-  <h3 class="sub">Through Grafana's API</h3>
-  <p class="muted">Download <a href="/grafana/rule-group.json">rule-group.json</a> and send it with
-    a service-account token (Editor role) into a folder that exists; the folder's uid is the last
-    part of its address in Grafana.</p>
-  <pre class="command" id="api-command">curl -X PUT "{{ connection.url if connection.configured else 'https://grafana.example' }}/api/v1/provisioning/folder/FOLDER_UID/rule-groups/{{ group }}" \
-  -H "Authorization: Bearer $GRAFANA_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "X-Disable-Provenance: true" \
-  --data @rule-group.json</pre>
+  <h2 id="notifications">Notifications</h2>
+  {% if recording %}
+    <p>Recording is on: Grafana's app contact points post each notification to this server, and it
+      keeps them on the <a href="/notifications">Notifications</a> page.</p>
+  {% else %}
+    <p class="muted">Recording is off. Make a token, and save it as the file named above. Grafana
+      reads it through the contact points, so reload its alerting once the file is in place.</p>
+  {% endif %}
+  {% if token %}
+    <p><strong>The new token, shown once. Save it into the token file, with no trailing newline:</strong></p>
+    <pre class="command" id="notifications-token">{{ token }}</pre>
+  {% endif %}
+  <form method="post" action="/grafana/notifications" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" name="action" value="token">{% if recording %}Make a new token{% else %}Make a token{% endif %}</button>
+    {% if recording %}
+    <button class="danger" type="submit" name="action" value="stop">Stop recording</button>
+    {% endif %}
+  </form>
+  <p class="muted">A new token replaces the old one at once. Only a hash of it is kept, so a lost token
+    cannot be shown again.</p>
 </section>
 {% endblock %}

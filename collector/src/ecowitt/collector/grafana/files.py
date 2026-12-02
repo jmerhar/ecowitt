@@ -5,7 +5,8 @@ rule keeps its uid, so a changed title updates it in place.
 
 A removed rule is deleted through a `deleteRules` file for its uid. Grafana deletes the rule on
 every start while that file is present, so the file must never sit beside a rule file of the
-same uid, and it is removed only once Grafana no longer has the rule. The steps are in `sync`.
+same uid. The station never removes a deletion file itself: removing it by hand releases the uid.
+The steps are in `sync`.
 
 Every file is written under a temporary name in the same directory and renamed into place, so
 Grafana never reads half of one.
@@ -23,6 +24,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ecowitt.collector.grafana import render
+from ecowitt.core.units import Units
 
 #: Every file this module writes begins with this, so its files are told apart from others.
 PREFIX = "ecowitt-"
@@ -63,53 +67,65 @@ class Written:
     held: tuple[str, ...] = ()
 
 
+#: The start of a deletion file's name, after which comes the uid.
+DELETE_PREFIX = PREFIX + "delete-"
+
+
+def pending_deletions(directory: Path) -> set[str]:
+    """The uids with a deletion file in `directory`: rules Grafana is to delete, and not re-add.
+
+    The files are the only record of a pending deletion. Removing one by hand releases its uid.
+    """
+    if not directory.is_dir():
+        return set()
+    return {
+        path.name[len(DELETE_PREFIX) : -len(SUFFIX)]
+        for path in directory.glob(DELETE_PREFIX + "*" + SUFFIX)
+    }
+
+
 @dataclass
 class State:
-    """What the last sync left: each rule's file name by uid, and the uids being deleted."""
+    """The rule file the last sync wrote for each uid, kept outside the directory Grafana reads."""
 
     rules: dict[str, str] = field(default_factory=dict)
-    deleting: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path, directory: Path) -> State:
         """The state a sync left.
 
-        A state file that is missing, unreadable or of the wrong shape is rebuilt from the files
-        in `directory`: each rule file is a rule, each deletion file a deletion still pending. The
-        rebuilt state is safe, since a rule file always carries its uid in its name.
+        A state file that is missing, unreadable or of the wrong shape is rebuilt from the rule
+        files in `directory`, which name their uids.
         """
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            rules, deleting = data["rules"], data["deleting"]
-            if (
-                isinstance(rules, dict)
-                and isinstance(deleting, list)
-                and all(isinstance(k, str) and isinstance(v, str) for k, v in rules.items())
-                and all(isinstance(u, str) for u in deleting)
+            rules = data["rules"]
+            if isinstance(rules, dict) and all(
+                isinstance(k, str) and isinstance(v, str) for k, v in rules.items()
             ):
-                return cls(dict(rules), list(deleting))
+                return cls(dict(rules))
         except OSError, ValueError, KeyError, TypeError:
             pass
         return cls._from_directory(directory)
 
     @classmethod
     def _from_directory(cls, directory: Path) -> State:
-        """The state the files in `directory` imply: rule files and pending deletion files."""
+        """The rule files in `directory`, by uid."""
         rules: dict[str, str] = {}
-        deleting: list[str] = []
-        if not directory.is_dir():
-            return cls()
-        for path in sorted(directory.glob(PREFIX + "*" + SUFFIX)):
-            stem = path.name[: -len(SUFFIX)]
-            if stem.startswith(PREFIX + "delete-"):
-                deleting.append(stem[len(PREFIX + "delete-") :])
-            elif stem not in (PREFIX + "templates", PREFIX + "contact-points"):
+        if directory.is_dir():
+            for path in sorted(directory.glob(PREFIX + "*" + SUFFIX)):
+                stem = path.name[: -len(SUFFIX)]
+                if stem.startswith(DELETE_PREFIX) or stem in (
+                    PREFIX + "templates",
+                    PREFIX + "contact-points",
+                ):
+                    continue
                 rules[stem] = path.name
-        return cls(rules, deleting)
+        return cls(rules)
 
     def text(self) -> str:
         """The state as the file keeps it."""
-        return json.dumps({"rules": self.rules, "deleting": self.deleting}, indent=2) + "\n"
+        return json.dumps({"rules": self.rules}, indent=2) + "\n"
 
 
 def one_rule_groups(
@@ -147,12 +163,6 @@ def rule_files(document: Mapping[str, Any], folder: str = DEFAULT_FOLDER) -> dic
     return {
         uid + SUFFIX: _yaml(single) for uid, single in one_rule_groups(document, folder).items()
     }
-
-
-def rules_yaml(document: Mapping[str, Any], folder: str = DEFAULT_FOLDER) -> str:
-    """Every rule in one provisioning file, for loading by hand rather than from the directory."""
-    groups = [single["groups"][0] for single in one_rule_groups(document, folder).values()]
-    return _yaml({"apiVersion": document["apiVersion"], "groups": groups})
 
 
 def templates_yaml() -> str:
@@ -214,30 +224,20 @@ def deletion(uid: str) -> tuple[str, str]:
     return PREFIX + "delete-" + uid + SUFFIX, text
 
 
-def pending(state_path: Path, directory: Path) -> list[str]:
-    """The uids whose deletion is still waiting for Grafana to confirm it.
-
-    The caller asks Grafana whether each one is gone, and passes the answers to `sync`.
-    """
-    return list(State.load(state_path, directory).deleting)
-
-
-def sync(
-    directory: Path, files: Mapping[str, str], state_path: Path, confirmed_gone: set[str]
-) -> Written:
+def sync(directory: Path, files: Mapping[str, str], state_path: Path) -> Written:
     """Bring `directory` to `files`, deleting the rules that have gone, in an order Grafana needs.
 
     Grafana deletes a rule when a deletion file names its uid, and keeps deleting it on every
     start while that file is present, so a rule file and a deletion file for one uid must never
-    coexist. Every change is saved to the state before the next one is made, and each run starts
-    from the state the last one saved, so an interrupted run is finished by the next:
+    coexist. The deletion files are the record: a uid with one is pending, and its rule is held
+    back until the file is removed by hand. The state is saved after each change, so an
+    interrupted run is finished by the next:
 
-    1. A rule the state holds and this run does not: its rule file is removed, and its uid is
-       recorded as being deleted.
-    2. Each uid being deleted has its deletion file in place, unless `confirmed_gone` lists it, in
-       which case the file is removed and the uid forgotten.
-    3. Each rule whose uid is not being deleted is recorded, then written. The record comes first,
-       so a rule file a crash left behind is always one the state knows of and will delete.
+    1. A rule the state holds and this run does not: its rule file is removed, its deletion file
+       is written, and the state forgets it.
+    2. A uid with a deletion file has no rule file: any left behind is removed.
+    3. Each rule whose uid has no deletion file is recorded, then written. A rule whose uid has a
+       deletion file is reported as held.
     """
     state = State.load(state_path, directory)
     wanted = {name[: -len(SUFFIX)]: name for name in files}
@@ -248,25 +248,21 @@ def sync(
             continue
         with contextlib.suppress(FileNotFoundError):
             (directory / name).unlink()
+        atomic(directory / deletion(uid)[0], deletion(uid)[1])
         del state.rules[uid]
-        if uid not in state.deleting:
-            state.deleting.append(uid)
         atomic(state_path, state.text())
 
-    for uid in list(state.deleting):
-        name, text = deletion(uid)
-        if uid in confirmed_gone:
-            with contextlib.suppress(FileNotFoundError):
-                (directory / name).unlink()
-            state.deleting.remove(uid)
-            atomic(state_path, state.text())
-        elif not (directory / name).exists():
-            atomic(directory / name, text)
+    pending = pending_deletions(directory)
+    for uid in pending:
+        with contextlib.suppress(FileNotFoundError):
+            (directory / (uid + SUFFIX)).unlink()
+        state.rules.pop(uid, None)
+    atomic(state_path, state.text())
 
     written: list[str] = []
     held: list[str] = []
     for uid, name in wanted.items():
-        if uid in state.deleting:
+        if uid in pending:
             held.append(name)
             continue
         state.rules[uid] = name
@@ -274,8 +270,21 @@ def sync(
         atomic(directory / name, files[name])
         written.append(name)
 
-    deletions = tuple(sorted(deletion(uid)[0] for uid in state.deleting))
+    deletions = tuple(sorted(deletion(uid)[0] for uid in pending))
     return Written(tuple(sorted(written)), deletions, tuple(sorted(held)))
+
+
+def dashboard_json(units: Units, datasource: str) -> dict[str, Any]:
+    """The dashboard for `units`, reading `datasource` through its data source variable.
+
+    The file Grafana loads and the one the page offers are both this document.
+    """
+    dashboard = render.dashboard(units)
+    dashboard["id"] = None
+    for variable in dashboard["templating"]["list"]:
+        if variable["type"] == "datasource":
+            variable["current"] = {"text": datasource, "value": datasource}
+    return dashboard
 
 
 def _yaml(document: dict[str, Any]) -> str:
@@ -304,9 +313,12 @@ def atomic(path: Path, text: str) -> None:
 
 
 __all__ = [
+    "dashboard_json",
     "DEFAULT_FOLDER",
     "PREFIX",
+    "DELETE_PREFIX",
     "State",
+    "pending_deletions",
     "TEMPLATES_FILE",
     "Written",
     "CONTACT_POINTS",
@@ -315,10 +327,8 @@ __all__ = [
     "atomic",
     "contact_points_yaml",
     "deletion",
-    "pending",
     "one_rule_groups",
     "rule_files",
-    "rules_yaml",
     "sync",
     "templates_yaml",
 ]

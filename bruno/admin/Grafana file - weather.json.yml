@@ -20,3 +20,5 @@ settings:
   followRedirects: true
   maxRedirects: 5
   forwardAuthorizationHeader: true
+
+docs: Needs the Grafana page's data source uid set; without it nothing is offered and the request answers 404.

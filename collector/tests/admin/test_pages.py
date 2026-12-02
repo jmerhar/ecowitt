@@ -157,8 +157,7 @@ class TestCrossSiteForms:
             ("/dismiss", {"station": "Home", "kind": "location"}),
             ("/setup/database", {"kind": "influx3", "influx3.url": "http://evil.example"}),
             ("/setup/recompute", {"station": "Home"}),
-            ("/grafana/connection", {"url": "http://evil.example", "token": "t"}),
-            ("/grafana/push", {}),
+            ("/grafana/provisioning", {"alerts_dir": "/alerting", "datasource": "x"}),
             ("/grafana/notifications", {"action": "token"}),
         ],
     )
