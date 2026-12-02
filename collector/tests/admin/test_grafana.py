@@ -180,3 +180,13 @@ class TestRecordOrder:
 def files_document() -> dict[str, object]:
     """The alert rules for the default units, for the recording-order test."""
     return grafana.provisioning(Units(), "weather")
+
+
+def test_the_page_links_to_grafanas_provisioning_documentation(rig: Rig) -> None:
+    rig.post("/grafana/provisioning", FORM)
+    html = rig.client.get("/grafana").text
+    assert (
+        "grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/"
+        in html
+    )
+    assert "grafana.com/docs/grafana/latest/administration/provisioning/" in html

@@ -5,6 +5,10 @@
   .steps { margin: .5rem 0 0; padding-left: 1.25rem; }
   .steps li { margin: .25rem 0; }
   .downloads { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .75rem; }
+  .settings { display: grid; gap: .75rem 1rem; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+  .settings > div { min-width: 0; }
+  .settings input { width: 100%; box-sizing: border-box; }
+  .settings .wide { grid-column: 1 / -1; }
   pre.command { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
 </style>
 {% endblock %}
@@ -12,8 +16,7 @@
 <section>
   <h2>Grafana</h2>
   <p>Ecowitt writes the alert rules, the notification contact points and the dashboard as files
-    that Grafana loads. Grafana reads them; ecowitt never calls Grafana's API. Written for the units
-    this server stores: <strong>{{ units }}</strong>.</p>
+    for Grafana to load, for the units this server stores: <strong>{{ units }}</strong>.</p>
   <ol class="steps">
     <li>Set the directories and the data source below, and save. Ecowitt writes the files at
       startup, after each save, and hourly.</li>
@@ -27,7 +30,7 @@
   <h2>Files</h2>
   <form method="post" action="/grafana/provisioning">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="fields">
+    <div class="settings">
       <div><label for="prov-alerts">Alert directory</label>
         <input id="prov-alerts" name="alerts_dir" value="{{ settings.alerts_dir or '' }}" placeholder="/alerting"></div>
       <div><label for="prov-dashboards">Dashboard directory</label>
@@ -36,9 +39,9 @@
         <input id="prov-datasource" name="datasource" value="{{ settings.datasource }}" placeholder="from Grafana's data source settings"></div>
       <div><label for="prov-folder">Folder for the rules</label>
         <input id="prov-folder" name="folder" value="{{ settings.folder }}"></div>
-      <div><label for="prov-webhook">Webhook address Grafana uses</label>
+      <div class="wide"><label for="prov-webhook">Webhook address Grafana uses</label>
         <input id="prov-webhook" name="webhook_url" value="{{ settings.webhook_url }}"></div>
-      <div><label for="prov-token">Token file Grafana reads</label>
+      <div class="wide"><label for="prov-token">Token file Grafana reads</label>
         <input id="prov-token" name="token_file" value="{{ settings.token_file }}"></div>
     </div>
     <p class="muted">Leave both directories blank to write nothing.</p>
@@ -55,6 +58,9 @@
     <a href="/grafana/weather.json">Download weather.json</a>
   </div>
   {% endif %}
+  <p class="muted">To read these files, see Grafana's documentation on
+    <a href="https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/">provisioning alert rules from files</a>
+    and on <a href="https://grafana.com/docs/grafana/latest/administration/provisioning/">provisioning dashboards</a>.</p>
 </section>
 
 <section>
