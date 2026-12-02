@@ -9,8 +9,7 @@ include .devtools/make/devtools.mk
 
 ##@ Setup
 
-install: ## Create the shared virtualenv and install every project with its test extras
-	python3 -m venv .venv
+install: venv ## Create the shared virtualenv and install every project with its test extras
 	.venv/bin/pip install --quiet --upgrade pip
 	.venv/bin/pip install --quiet -e "core[test]" -e "collector[test]" -e "dashboard/api[test]"
 	@echo "Installed. 'make test' runs the suite, 'make dev' serves locally."

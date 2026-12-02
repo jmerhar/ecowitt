@@ -19,12 +19,15 @@ files = [
   "bin/devtools-check.py",
   "make/npm.mk",
   "bin/npm-ci.sh",
+  "make/python.mk",
+  "bin/python-venv.sh",
+  "bin/check-python.py",
 ]
 coverage = true
 
 # Every check `make lint` runs.
 [lint]
-checks = ["shellcheck", "ruff", "lockfile", "version", "compose", "devtools"]
+checks = ["shellcheck", "ruff", "lockfile", "version", "compose", "devtools", "python"]
 ruff = ".venv/bin/ruff"
 
 # Each combination of compose files that is run, validated by `make lint` and CI.
@@ -172,3 +175,7 @@ collector = ["collector/"]
 dashboard = ["dashboard/api/"]
 web = ["dashboard/web/src/"]
 pages = ["collector/src/ecowitt/collector/admin/static/"]
+
+[python]
+dockerfiles = ["collector/Dockerfile", "dashboard/Dockerfile"]
+pyprojects = ["collector/pyproject.toml", "core/pyproject.toml", "dashboard/api/pyproject.toml"]
