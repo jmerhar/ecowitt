@@ -18,6 +18,7 @@ writes to be written again. Either is listed under *Upgrading*.
 - A removed rule's deletion file stays in place. The station cannot ask Grafana whether the rule
   is gone, so the file is removed by hand once it has taken effect; until then a rule added under
   the same uid is held back and listed on the page.
+- Updated dependencies.
 
 ### Removed
 
